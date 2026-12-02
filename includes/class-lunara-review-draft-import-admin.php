@@ -874,14 +874,21 @@ final class Lunara_Review_Draft_Import_Admin {
         return $resolved;
     }
 
-    /** Build the legacy editable pairing text without losing the reason. */
+    /**
+     * Build the legacy editable pairing text without losing the reason.
+     *
+     * The IMDb ID goes last, as in the text Debrief Studio builds. The theme
+     * prints this text when the structured Debrief cannot be shown. With the
+     * ID before the reason, its parser read "| IMDb:" as part of the title
+     * and lost the year.
+     */
     private static function legacy_pairing_value( $pairing ) {
         $title  = isset( $pairing['title'] ) ? trim( (string) $pairing['title'] ) : '';
         $year   = isset( $pairing['year'] ) ? absint( $pairing['year'] ) : 0;
         $imdb   = isset( $pairing['imdb_id'] ) ? trim( (string) $pairing['imdb_id'] ) : '';
         $reason = isset( $pairing['reason'] ) ? trim( (string) $pairing['reason'] ) : '';
 
-        return trim( $title . ( $year ? ' (' . $year . ')' : '' ) . ( $imdb ? ' | IMDb: ' . $imdb : '' ) . ( $reason ? ' — ' . $reason : '' ) );
+        return trim( $title . ( $year ? ' (' . $year . ')' : '' ) . ( $reason ? ' — ' . $reason : '' ) . ( $imdb ? ' | IMDb: ' . $imdb : '' ) );
     }
 
     /** Find the first normalized metadata value. */

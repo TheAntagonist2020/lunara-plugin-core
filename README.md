@@ -51,21 +51,34 @@ in the database. Nothing is migrated and nothing is renamed.
 
 ### Save rules for the native boxes
 
+One rule tells an edited control from an untouched one. Each box prints every
+control twice: the control the editor sees, and a hidden copy under a second
+name that nothing touches (`Lunara_Form_Copy`). The copy is the same kind of
+control with the same content, so a browser treats both the same way. A
+control that comes back as its copy did was not edited.
+
+- A control that was not edited is not cleaned, not checked and not written.
+  An older value that today's rules would refuse stays as it is and raises no
+  warning. This holds whatever is stored by then: a form that was loaded
+  before Review Intake, the graph builder, an agent or a second tab changed
+  the post cannot put the older values back. It holds for the entity boxes,
+  the Essay Builder, Debrief Studio, and the Review Controls and Review
+  Details inputs (score, year, IMDb ID, Where to Watch, director, runtime,
+  studio).
+- The copies are the last thing a box prints, with an end marker. A form
+  that arrives without them is not complete, and nothing from that box is
+  saved. A Review form that was loaded before 0.9.0 has no copies: reload the
+  editor once after the update.
 - A save with no box nonce changes nothing. A programmatic `wp_update_post()`
   fires `save_post` with no form.
 - Autosaves and revisions change nothing. So does a user who cannot edit the
-  post, and a second post saved in the same request.
-- Only a field the box printed is saved. A field that was not posted is never
-  blanked.
-- A field is written only when its value changed. Most entity data is written
-  by the Oscars Ledger graph builder, and an untouched save leaves it alone.
-- A field that comes back exactly as the box showed it was not edited. It is
-  not cleaned, not checked and not written. So an older value that today's
-  rules would refuse stays as it is, and it raises no warning. This holds for
-  the entity boxes, the Essay Builder and Debrief Studio.
-- In the Where to Watch table and in the Essay Builder, a value that is
-  already stored keeps its stored text when another row or module is edited.
-  Only a new or changed value is cleaned.
+  post, and a second post saved in the same request. This includes the Review
+  Controls, Review Details and Image Studio boxes.
+- An edited field is written only when its value changed.
+- In an edited Where to Watch table and an edited essay, a value the editor
+  did not touch keeps its stored text. Only a new or changed value is
+  cleaned. In an edited list of directors or cast, a link that is already
+  stored is kept, also when its post is gone. Untick it to remove it.
 - An empty row table, or an empty essay, deletes the rows it owned and
   nothing else.
 - A changed value that cannot be understood (a date, a URL, an IMDb ID, an
@@ -73,12 +86,24 @@ in the database. Nothing is migrated and nothing is renamed.
   old value stays, or the new cell stays empty, and a notice names the field.
 - A write that does not read back is reported in a notice. This includes the
   Essay Builder.
-- Review Intake removes a pasted inline Debrief with a second save of the same
-  Review. The Review form handlers skip that second save, so they do not
-  write the older form values over the fields the harvest just filled.
-- In the Review Controls box, an empty input over a field that already reads
-  as empty is not written. It is not recorded as a deliberate clear, so Review
-  Intake can still fill it. Emptying a field that holds a value is a clear.
+- In the Review Controls box, emptying a field that held a value is recorded
+  as a deliberate clear, and no importer fills it again. An input that was
+  empty and stays empty is not written and not recorded. So a field cannot be
+  locked empty by saving it empty: a later import, or the theme's content
+  parser on a save with no editor form, may fill it. To keep a field empty,
+  enter a value, save, empty it and save again.
+- A stored year the list does not offer is shown as an extra option.
+- WordPress's own Custom Fields box is taken off the Review, Film Dossier,
+  Talent Profile, Ledger Entry, journal and post screens. It lists these keys
+  and posts every one back on each save.
+- Review Intake harvests a pasted inline Debrief only when the editor saves
+  the Review from its Classic Editor form. Quick Edit, Bulk Edit, an autosave
+  and a save made by code leave the body and the fields alone. The harvest
+  removes the inline Debrief with a second save of the same Review, and the
+  form handlers skip that second save.
+- `Lunara_Review_Metadata::write()` compares a number field as a number when
+  it reads the value back. The theme stores a score as a number, so `4.0`
+  reads back as `4`.
 - Every box works with no script. The script adds the search, the Media
   Library button, and the add, move and remove buttons.
 - The field script and stylesheet load only on the edit screens that use
@@ -96,7 +121,7 @@ Two kinds of old rows exist. Neither is rewritten in bulk.
   `Lunara_Entity_Meta::relationship_clause( 'directors', $person_id )` returns
   the same clause for new code. `get_ids()` reads both shapes. The registered
   sanitizer stores string IDs for every writer from now on, and an edit
-  screen save rewrites that one Film Dossier.
+  of the list on the edit screen rewrites that one Film Dossier.
 - **Review keys that hold an old reference string.** On some Reviews a
   `_lunara_*` row holds `field_lunara_*` instead of the value.
   `Lunara_Review_Metadata::read()` then returns the real value from the

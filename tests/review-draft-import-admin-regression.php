@@ -483,7 +483,7 @@ lunara_review_import_assert_same( '101', get_post_meta( 80, 'theme_echo_movie', 
 lunara_review_import_assert_same( '103', get_post_meta( 80, 'career_context_movie', true ), 'Classic Editor embedded Debrief must populate a published Career Context relation.' );
 lunara_review_import_assert_true( ! isset( $GLOBALS['lunara_review_import_test']['meta'][80]['counter_program_movie'] ), 'Classic Editor embedded Debrief must not invent a relation for a missing Movie.' );
 lunara_review_import_assert_same( 'It tells the story from beneath the bomb.', get_post_meta( 80, 'counter_program_note', true ), 'Classic Editor embedded Debrief must store each editorial reason under its Studio key.' );
-lunara_review_import_assert_true( false !== strpos( get_post_meta( 80, '_lunara_counter_program', true ), 'tt0047034' ), 'Classic Editor embedded Debrief must keep the full legacy pairing text for a film with no local Movie.' );
+lunara_review_import_assert_same( 'Godzilla (1954) — It tells the story from beneath the bomb. | IMDb: tt0047034', get_post_meta( 80, '_lunara_counter_program', true ), 'The legacy pairing text for a film with no local Movie is title, year, reason, then the IMDb ID last, the order the public fallback reads.' );
 lunara_review_import_assert_same( 'complete', get_post_meta( 80, Lunara_Review_Draft_Import_Admin::SOURCE_META, true )['status'], 'Classic Editor embedded Debrief harvest must leave an audit record.' );
 lunara_review_import_assert_true( in_array( 80, $GLOBALS['lunara_review_import_test']['sync_calls'], true ), 'Classic Editor embedded Debrief harvest must sync archive terms after filling fields.' );
 

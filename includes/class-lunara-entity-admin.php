@@ -870,7 +870,7 @@ final class Lunara_Entity_Admin {
      * Whether the stored row already holds this exact value.
      *
      * A relationship stored as integers is not the same as the string IDs
-     * this class writes, so an edit screen save repairs that one post.
+     * this class writes, so an edit of that list repairs that one post.
      *
      * @param int    $post_id Post ID.
      * @param string $name    Field name.
