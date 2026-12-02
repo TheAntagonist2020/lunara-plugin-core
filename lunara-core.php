@@ -3,7 +3,7 @@
  * Plugin Name: Lunara Film Core
  * Plugin URI: https://lunarafilm.com
  * Description: Core content models and editorial tools for Lunara Film.
- * Version: 0.8.19
+ * Version: 0.9.0
  * Author: Lunara Film (Dalton Johnson)
  * Author URI: https://lunarafilm.com
  * License: GPL v2 or later
@@ -15,14 +15,18 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'LUNARA_CORE_VERSION', '0.8.19' );
+define( 'LUNARA_CORE_VERSION', '0.9.0' );
 define( 'LUNARA_CORE_FILE', __FILE__ );
 define( 'LUNARA_CORE_DIR', plugin_dir_path( __FILE__ ) );
 define( 'LUNARA_CORE_URL', plugin_dir_url( __FILE__ ) );
 
 require_once LUNARA_CORE_DIR . 'includes/class-lunara-review-metadata.php';
 Lunara_Review_Metadata::init();
+// Native storage for Film Dossier, Talent, Ledger Entry and Debrief Studio
+// fields. It registers the existing meta keys; it migrates nothing.
+require_once LUNARA_CORE_DIR . 'includes/class-lunara-entity-meta.php';
 require_once LUNARA_CORE_DIR . 'includes/class-lunara-debrief-contract.php';
+Lunara_Entity_Meta::init();
 require_once LUNARA_CORE_DIR . 'includes/class-lunara-core-site-studio-bridge.php';
 Lunara_Core_Site_Studio_Bridge::init();
 
@@ -98,8 +102,9 @@ final class Lunara_Core {
         require_once LUNARA_CORE_DIR . 'includes/class-lunara-review-artwork-backfill.php';
         Lunara_Review_Artwork_Backfill::init();
 
-        // Review-owned Debrief Studio. The Studio is admin-only; the active
-        // theme remains responsible for public presentation.
+        // Review-owned Debrief Studio: a native meta box on the Review
+        // editor. The Studio is admin-only; the active theme remains
+        // responsible for public presentation.
         require_once LUNARA_CORE_DIR . 'includes/class-lunara-debrief-studio.php';
         Lunara_Debrief_Studio::init();
 

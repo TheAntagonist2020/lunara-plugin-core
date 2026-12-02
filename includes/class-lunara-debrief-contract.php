@@ -14,6 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once __DIR__ . '/class-lunara-review-metadata.php';
+require_once __DIR__ . '/class-lunara-entity-meta.php';
 
 final class Lunara_Debrief_Contract {
 
@@ -33,7 +34,7 @@ final class Lunara_Debrief_Contract {
     const FIELD_PREVIEW_KEY        = 'field_lunara_review_debrief_preview';
 
     /**
-     * Ordered role definitions and their existing ACF/legacy sources.
+     * Ordered role definitions and their stored relation and legacy sources.
      *
      * @return array<string,array<string,mixed>>
      */
@@ -80,52 +81,47 @@ final class Lunara_Debrief_Contract {
     }
 
     /**
-     * ACF fields for the Review-owned Debrief Studio.
+     * Native fields of the Review-owned Debrief Studio.
      *
-     * Existing movie/note keys are preserved so enabling the Studio does not
-     * move or duplicate relational data already stored by ACF.
+     * The movie and note names are the meta keys already in the database, so
+     * the Studio reads and writes existing data with no migration. "key" is
+     * the historical field key. It is kept as data: it names the field in
+     * the editor markup and it is the value of the "_name" reference row.
+     *
+     * Types: summary and preview only display. select, textarea and movie
+     * are stored.
      *
      * @return array<int,array<string,mixed>>
      */
-    public static function acf_fields() {
+    public static function studio_fields() {
         $fields = array(
             array(
-                'key'       => 'field_lunara_review_debrief_overview_tab',
-                'label'     => __( 'Overview', 'lunara-core' ),
-                'name'      => '',
-                'type'      => 'tab',
-                'placement' => 'top',
+                'key'     => self::FIELD_SOURCE_SUMMARY_KEY,
+                'label'   => __( 'Reviewed Film', 'lunara-core' ),
+                'name'    => 'debrief_source_summary',
+                'type'    => 'summary',
+                'section' => 'overview',
             ),
             array(
-                'key'       => self::FIELD_SOURCE_SUMMARY_KEY,
-                'label'     => __( 'Reviewed Film', 'lunara-core' ),
-                'name'      => 'debrief_source_summary',
-                'type'      => 'message',
-                'message'   => '',
-                'new_lines' => 'wpautop',
-            ),
-            array(
-                'key'           => self::FIELD_STATUS_KEY,
-                'label'         => __( 'Debrief Readiness', 'lunara-core' ),
-                'name'          => 'debrief_status',
-                'type'          => 'select',
-                'choices'       => array(
+                'key'     => self::FIELD_STATUS_KEY,
+                'label'   => __( 'Debrief Readiness', 'lunara-core' ),
+                'name'    => 'debrief_status',
+                'type'    => 'select',
+                'section' => 'overview',
+                'choices' => array(
                     self::STATUS_INCOMPLETE => __( 'Incomplete - keep editing', 'lunara-core' ),
                     self::STATUS_READY      => __( 'Ready - all three pairings approved', 'lunara-core' ),
                     self::STATUS_PUBLISHED  => __( 'Published - editorially locked', 'lunara-core' ),
                 ),
-                'default_value' => self::STATUS_INCOMPLETE,
-                'return_format' => 'value',
-                'ui'            => 1,
-                'wrapper'       => array( 'class' => 'lunara-debrief-status-field' ),
+                'default' => self::STATUS_INCOMPLETE,
             ),
             array(
                 'key'          => self::FIELD_EDITOR_NOTE_KEY,
                 'label'        => __( 'Private Editor Note', 'lunara-core' ),
                 'name'         => 'debrief_editor_note',
                 'type'         => 'textarea',
+                'section'      => 'overview',
                 'rows'         => 2,
-                'new_lines'    => '',
                 'instructions' => __( 'Optional internal context. This is never rendered publicly.', 'lunara-core' ),
             ),
         );
@@ -138,61 +134,115 @@ final class Lunara_Debrief_Contract {
 
         foreach ( self::roles() as $role => $definition ) {
             $fields[] = array(
-                'key'       => 'field_lunara_review_debrief_tab_' . $role,
-                'label'     => $definition['label'],
-                'name'      => '',
-                'type'      => 'tab',
-                'placement' => 'top',
-            );
-            $fields[] = array(
-                'key'           => $definition['movie_field_key'],
-                'label'         => sprintf( __( '%s Film', 'lunara-core' ), $definition['label'] ),
-                'name'          => $definition['movie_field'],
-                'type'          => 'post_object',
-                'post_type'     => array( 'movie' ),
-                'post_status'   => array( 'publish', 'draft' ),
-                'return_format' => 'id',
-                'allow_null'    => 1,
-                'multiple'      => 0,
-                'ui'            => 1,
-                'instructions'  => $role_instructions[ $role ] . ' ' . __( 'Draft Film Dossiers may be selected while composing; Ready and Published still require a public Film Dossier.', 'lunara-core' ),
-                'wrapper'       => array(
-                    'width' => '38',
-                    'class' => 'lunara-debrief-film-field lunara-debrief-role-' . $role,
-                ),
+                'key'          => $definition['movie_field_key'],
+                'label'        => sprintf( __( '%s Film', 'lunara-core' ), $definition['label'] ),
+                'name'         => $definition['movie_field'],
+                'type'         => 'movie',
+                'section'      => $role,
+                'role'         => $role,
+                'post_type'    => 'movie',
+                'post_status'  => array( 'publish', 'draft' ),
+                'instructions' => $role_instructions[ $role ] . ' ' . __( 'Draft Film Dossiers may be selected while composing; Ready and Published still require a public Film Dossier.', 'lunara-core' ),
             );
             $fields[] = array(
                 'key'          => $definition['reason_field_key'],
                 'label'        => __( 'Editorial Reason', 'lunara-core' ),
                 'name'         => $definition['reason_field'],
                 'type'         => 'textarea',
+                'section'      => $role,
+                'role'         => $role,
                 'rows'         => 4,
-                'new_lines'    => 'br',
                 'instructions' => __( 'Explain why this pairing belongs here. This reason appears with the film.', 'lunara-core' ),
-                'wrapper'      => array(
-                    'width' => '62',
-                    'class' => 'lunara-debrief-reason-field lunara-debrief-role-' . $role,
-                ),
             );
         }
 
         $fields[] = array(
-            'key'       => 'field_lunara_review_debrief_preview_tab',
-            'label'     => __( 'Preview and Readiness', 'lunara-core' ),
-            'name'      => '',
-            'type'      => 'tab',
-            'placement' => 'top',
-        );
-        $fields[] = array(
-            'key'       => self::FIELD_PREVIEW_KEY,
-            'label'     => __( 'Saved Debrief Preview', 'lunara-core' ),
-            'name'      => 'debrief_preview',
-            'type'      => 'message',
-            'message'   => '',
-            'new_lines' => 'wpautop',
+            'key'     => self::FIELD_PREVIEW_KEY,
+            'label'   => __( 'Saved Debrief Preview', 'lunara-core' ),
+            'name'    => 'debrief_preview',
+            'type'    => 'preview',
+            'section' => 'preview',
         );
 
         return $fields;
+    }
+
+    /**
+     * The eight stored Studio fields, keyed by meta key.
+     *
+     * This is the storage map Lunara_Entity_Meta registers for the Review
+     * post type. The private editor note stays out of the REST API, and so
+     * do the other Studio keys.
+     *
+     * @return array<string,array<string,mixed>>
+     */
+    public static function storage_fields() {
+        $stored = array();
+        foreach ( self::studio_fields() as $field ) {
+            if ( ! in_array( $field['type'], array( 'select', 'textarea', 'movie' ), true ) ) {
+                continue;
+            }
+
+            $definition = array(
+                'type'  => 'movie' === $field['type'] ? 'id' : $field['type'],
+                'key'   => $field['key'],
+                'label' => $field['label'],
+                'rest'  => false,
+            );
+            foreach ( array( 'choices', 'default', 'post_type', 'role' ) as $extra ) {
+                if ( isset( $field[ $extra ] ) ) {
+                    $definition[ $extra ] = $field[ $extra ];
+                }
+            }
+            $stored[ $field['name'] ] = $definition;
+        }
+
+        return $stored;
+    }
+
+    /**
+     * Read one stored Studio field from post meta.
+     *
+     * A movie field returns an integer ID, 0 for none. The status returns
+     * the stored state, or an empty string when none was ever saved. A note
+     * returns its text.
+     *
+     * @param int    $review_id Review post ID.
+     * @param string $name      Field name, for example "theme_echo_note".
+     * @return int|string
+     */
+    public static function read_field( $review_id, $name ) {
+        $fields    = self::storage_fields();
+        $review_id = (int) $review_id;
+        if ( $review_id <= 0 || ! is_string( $name ) || ! isset( $fields[ $name ] ) || ! function_exists( 'get_post_meta' ) ) {
+            return '';
+        }
+
+        return Lunara_Entity_Meta::read_typed( $review_id, $name, $fields[ $name ] );
+    }
+
+    /**
+     * Write one stored Studio field, its reference row, and read both back.
+     *
+     * The value is sanitized for its type first. An unknown status becomes
+     * Incomplete. A caller checks the user and the nonce before this.
+     *
+     * @param int    $review_id Review post ID.
+     * @param string $name      Field name.
+     * @param mixed  $value     New value.
+     * @return bool True only when the stored value is the sanitized value.
+     */
+    public static function write_field( $review_id, $name, $value ) {
+        $fields    = self::storage_fields();
+        $review_id = (int) $review_id;
+        if ( $review_id <= 0 || ! is_string( $name ) || ! isset( $fields[ $name ] ) ) {
+            return false;
+        }
+        if ( function_exists( 'get_post_type' ) && 'review' !== get_post_type( $review_id ) ) {
+            return false;
+        }
+
+        return Lunara_Entity_Meta::write_typed( $review_id, $name, $fields[ $name ], $value );
     }
 
     /**
@@ -428,8 +478,8 @@ final class Lunara_Debrief_Contract {
     /**
      * Normalize a complete Review-owned Debrief record.
      *
-     * Fixed ACF field names may be passed directly; callers do not have to
-     * construct a repeater-like pairings array.
+     * The fixed field names may be passed directly; callers do not have to
+     * construct a pairings array.
      *
      * @param mixed $record Raw record.
      * @return array<string,mixed>

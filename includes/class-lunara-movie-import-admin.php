@@ -24,12 +24,8 @@ final class Lunara_Movie_Import_Admin {
     public static function init() {
         add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue_assets' ) );
 
-        foreach ( self::role_fields() as $role => $field_key ) {
-            add_action(
-                'acf/render_field/key=' . $field_key,
-                array( __CLASS__, 'render_field_launcher' )
-            );
-        }
+        // Debrief Studio fires this once under each of its three film pickers.
+        add_action( 'lunara_debrief_studio_movie_field', array( __CLASS__, 'render_field_launcher' ) );
     }
 
     /**
@@ -102,7 +98,7 @@ final class Lunara_Movie_Import_Admin {
     /**
      * Add one local-first launcher beneath each canonical Movie selector.
      *
-     * @param array<string,mixed> $field ACF field definition.
+     * @param array<string,mixed> $field Studio field: key, name, role, review_id.
      */
     public static function render_field_launcher( $field ) {
         $field_key = sanitize_key( $field['key'] ?? '' );
@@ -747,7 +743,7 @@ final class Lunara_Movie_Import_Admin {
     }
 
     /**
-     * Resolve current Review ID across ACF and post.php contexts.
+     * Resolve the current Review ID in the editor request.
      *
      * @return int
      */

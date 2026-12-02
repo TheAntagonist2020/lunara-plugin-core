@@ -630,7 +630,8 @@
     }
 
     function renderLiveDebriefPreview(response) {
-        var container = document.querySelector('[data-key="field_lunara_review_debrief_preview"] .acf-input');
+        // The native Debrief Studio preview slot.
+        var container = document.querySelector('[data-key="field_lunara_review_debrief_preview"] [data-lunara-debrief-preview]');
         var richPreview = response && typeof response.debriefPreviewHtml === 'string'
             ? response.debriefPreviewHtml.trim()
             : '';

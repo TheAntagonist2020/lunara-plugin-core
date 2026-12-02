@@ -10,6 +10,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once __DIR__ . '/class-lunara-review-metadata.php';
+require_once __DIR__ . '/class-lunara-debrief-contract.php';
 
 final class Lunara_Review_Draft_Import_Admin {
 
@@ -321,14 +322,6 @@ final class Lunara_Review_Draft_Import_Admin {
             return $importable;
         }
 
-        if ( ! function_exists( 'get_field' ) || ! function_exists( 'update_field' ) ) {
-            return new WP_Error(
-                'acf_unavailable',
-                __( 'ACF Pro must be active before a Review draft can be imported safely.', 'lunara-core' ),
-                array( 'status' => 503 )
-            );
-        }
-
         if ( hash_equals( (string) get_post_meta( $review_id, self::HASH_META, true ), $hash ) ) {
             return rest_ensure_response( array( 'valid' => true, 'alreadyImported' => true ) );
         }
@@ -501,10 +494,6 @@ final class Lunara_Review_Draft_Import_Admin {
         }
 
         if ( ! current_user_can( 'edit_post', $review_id ) ) {
-            return;
-        }
-
-        if ( ! function_exists( 'get_field' ) || ! function_exists( 'update_field' ) ) {
             return;
         }
 
@@ -686,8 +675,8 @@ final class Lunara_Review_Draft_Import_Admin {
 
         foreach ( Lunara_Debrief_Contract::roles() as $role => $definition ) {
             $debrief[ $role ] = array(
-                'movie'  => function_exists( 'get_field' ) && ! empty( get_field( $definition['movie_field'], $review_id, false ) ),
-                'reason' => function_exists( 'get_field' ) && '' !== trim( (string) get_field( $definition['reason_field'], $review_id, false ) ),
+                'movie'  => Lunara_Debrief_Contract::read_field( $review_id, $definition['movie_field'] ) > 0,
+                'reason' => '' !== trim( (string) Lunara_Debrief_Contract::read_field( $review_id, $definition['reason_field'] ) ),
             );
         }
 
@@ -747,7 +736,12 @@ final class Lunara_Review_Draft_Import_Admin {
         return true;
     }
 
-    /** Fill canonical Debrief fields when local Movies exist, preserving legacy text. */
+    /**
+     * Fill empty Debrief Studio fields, preserving legacy text.
+     *
+     * Reads and writes plain post meta through the Debrief contract. A movie
+     * relation is filled only when one published local Movie matches.
+     */
     private static function apply_debrief_fields( $review_id, $pairings ) {
         $resolutions = self::pairing_resolutions( $pairings );
         $roles       = Lunara_Debrief_Contract::roles();
@@ -763,11 +757,10 @@ final class Lunara_Review_Draft_Import_Admin {
                 }
             }
 
-            $current_reason = get_field( $definition['reason_field'], $review_id, false );
+            $current_reason = Lunara_Debrief_Contract::read_field( $review_id, $definition['reason_field'] );
             if ( '' === trim( (string) $current_reason ) && ! empty( $pairing['reason'] ) ) {
-                $reason_write = self::update_acf_verified(
+                $reason_write = self::update_debrief_field_verified(
                     $review_id,
-                    $definition['reason_field_key'],
                     $definition['reason_field'],
                     $pairing['reason']
                 );
@@ -777,11 +770,10 @@ final class Lunara_Review_Draft_Import_Admin {
             }
 
             $movie_id = isset( $resolutions[ $role ]['movieId'] ) ? absint( $resolutions[ $role ]['movieId'] ) : 0;
-            $current_movie = get_field( $definition['movie_field'], $review_id, false );
+            $current_movie = Lunara_Debrief_Contract::read_field( $review_id, $definition['movie_field'] );
             if ( $movie_id > 0 && empty( $current_movie ) ) {
-                $movie_write = self::update_acf_verified(
+                $movie_write = self::update_debrief_field_verified(
                     $review_id,
-                    $definition['movie_field_key'],
                     $definition['movie_field'],
                     $movie_id
                 );
@@ -791,11 +783,10 @@ final class Lunara_Review_Draft_Import_Admin {
             }
         }
 
-        $status = get_field( 'debrief_status', $review_id, false );
+        $status = Lunara_Debrief_Contract::read_field( $review_id, 'debrief_status' );
         if ( '' === trim( (string) $status ) ) {
-            $status_write = self::update_acf_verified(
+            $status_write = self::update_debrief_field_verified(
                 $review_id,
-                Lunara_Debrief_Contract::FIELD_STATUS_KEY,
                 'debrief_status',
                 Lunara_Debrief_Contract::STATUS_INCOMPLETE
             );
@@ -933,23 +924,21 @@ final class Lunara_Review_Draft_Import_Admin {
         return true;
     }
 
-    /** Persist and re-read an ACF field using its stable key and field name. */
-    private static function update_acf_verified( $review_id, $field_key, $field_name, $value ) {
-        $current = get_field( $field_name, $review_id, false );
-        if ( self::stored_value_matches( $current, $value ) ) {
-            return true;
-        }
-
-        $updated = update_field( $field_key, $value, $review_id );
-        $stored  = get_field( $field_name, $review_id, false );
-        if ( false === $updated || ! self::stored_value_matches( $stored, $value ) ) {
-            return self::persistence_error( 'acf:' . $field_name );
+    /**
+     * Persist one Debrief Studio field in post meta and read it back.
+     *
+     * The contract sanitizes the value, stores it under the same key the
+     * Studio uses, and reports success only when the readback matches.
+     */
+    private static function update_debrief_field_verified( $review_id, $field_name, $value ) {
+        if ( ! Lunara_Debrief_Contract::write_field( $review_id, $field_name, $value ) ) {
+            return self::persistence_error( 'debrief:' . $field_name );
         }
 
         return true;
     }
 
-    /** Compare WordPress/ACF scalar coercions while preserving array shape. */
+    /** Compare WordPress scalar coercions while preserving array shape. */
     private static function stored_value_matches( $stored, $expected ) {
         if ( is_array( $expected ) || is_object( $expected ) ) {
             return $stored == $expected;
