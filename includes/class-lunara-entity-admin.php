@@ -59,10 +59,22 @@ final class Lunara_Entity_Admin {
     }
 
     /**
+     * Post types that get a box.
+     *
+     * @return array<int,string>
+     */
+    public static function post_types() {
+        return array( 'movie', 'person', 'ledger_entry' );
+    }
+
+    /**
      * Register admin-only hooks.
+     *
+     * This runs while plugins load. It must not translate anything yet, so
+     * it does not touch the box titles.
      */
     public static function init() {
-        foreach ( array_keys( self::boxes() ) as $post_type ) {
+        foreach ( self::post_types() as $post_type ) {
             add_action( 'add_meta_boxes_' . $post_type, array( __CLASS__, 'add_meta_box' ) );
             add_action( 'save_post_' . $post_type, array( __CLASS__, 'save' ), 10, 2 );
         }
@@ -209,7 +221,7 @@ final class Lunara_Entity_Admin {
             'countries'         => __( 'Comma-separated production countries.', 'lunara-core' ),
             'backdrop_image'    => __( 'A 16:9 Media Library image for the public Film and Debrief pages. The field holds the attachment ID.', 'lunara-core' ),
             'tmdb_backdrop_url' => __( 'Reference only. New imports copy the backdrop into the Media Library.', 'lunara-core' ),
-            'where_to_watch'    => __( 'One row per provider. A blank row is ignored. Empty the table to remove every provider.', 'lunara-core' ),
+            'where_to_watch'    => __( 'One row per provider. A link starts with https:// or http://. A blank row is ignored. Empty the table to remove every provider.', 'lunara-core' ),
             'tmdb_person_id'    => __( 'Links the profile to the portrait queue.', 'lunara-core' ),
             'person'            => __( 'Only for talent categories.', 'lunara-core' ),
             'category'          => __( 'For example: Best Picture.', 'lunara-core' ),

@@ -332,7 +332,14 @@ final class Lunara_Entity_Meta {
         if ( ! is_scalar( $value ) ) {
             return '';
         }
-        $value = esc_url_raw( trim( (string) $value ) );
+        // Check the scheme first. WordPress puts "http://" in front of any
+        // text that has no scheme, which would turn stray words into a URL.
+        $value = trim( (string) $value );
+        if ( ! preg_match( '#^https?://#i', $value ) ) {
+            return '';
+        }
+
+        $value = esc_url_raw( $value );
         return preg_match( '#^https?://#i', $value ) ? $value : '';
     }
 
@@ -541,16 +548,9 @@ final class Lunara_Entity_Meta {
      * @return array<int,string>
      */
     public static function relationship_names() {
-        $names = array();
-        foreach ( self::schema() as $fields ) {
-            foreach ( $fields as $name => $definition ) {
-                if ( 'ids' === $definition['type'] ) {
-                    $names[] = $name;
-                }
-            }
-        }
-
-        return array_values( array_unique( $names ) );
+        // A plain list, not read from schema(): a query can run before
+        // "init", and the schema labels must not be translated that early.
+        return array( 'directors', 'principal_cast' );
     }
 
     /**

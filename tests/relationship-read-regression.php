@@ -175,11 +175,26 @@ Lunara_Entity_Meta::normalize_relationship_query( $query );
 lunara_box_same( array( 1, $once ), array( $query->sets, $query->vars['meta_query'] ), 'A repaired query is not repaired again.' );
 lunara_box_same( $once[0], Lunara_Entity_Meta::relationship_clause( 'directors', 31 ), 'The repaired clause is the public helper\'s clause.' );
 lunara_box_same( array(), Lunara_Entity_Meta::relationship_clause( 'directors', 0 ), 'No ID means no clause.' );
-lunara_box_same( array( 'directors', 'principal_cast' ), Lunara_Entity_Meta::relationship_names(), 'The two relationship fields are the ones repaired.' );
+$from_schema = array();
+foreach ( Lunara_Entity_Meta::schema() as $schema_fields ) {
+	foreach ( $schema_fields as $schema_name => $schema_definition ) {
+		if ( 'ids' === $schema_definition['type'] ) {
+			$from_schema[] = $schema_name;
+		}
+	}
+}
+lunara_box_same( $from_schema, Lunara_Entity_Meta::relationship_names(), 'Every relationship field in the schema is repaired, and nothing else.' );
+
+// A query can run before "init". The repair must not translate anything then.
+$GLOBALS['lunara_box_test']['translations'] = 0;
+Lunara_Entity_Meta::normalize_relationship_query( new Lunara_Relationship_Test_Query( array( 'meta_query' => array( lunara_relationship_quoted( 'directors', 31 ) ) ) ) );
+lunara_box_same( 0, $GLOBALS['lunara_box_test']['translations'], 'Repairing a query translates nothing.' );
 lunara_box_true( false === strpos( Lunara_Entity_Meta::integer_id_pattern( 31 ), '\\' ), 'The pattern carries no backslash, so database quoting cannot change it.' );
 
 // The repair runs before every query, and it writes nothing.
+$GLOBALS['lunara_box_test']['translations'] = 0;
 Lunara_Entity_Meta::init();
+lunara_box_same( 0, $GLOBALS['lunara_box_test']['translations'], 'Hooking the storage layer while plugins load translates nothing.' );
 lunara_box_same( array( array( 'Lunara_Entity_Meta', 'normalize_relationship_query' ) ), $GLOBALS['lunara_box_test']['actions']['pre_get_posts'] ?? array(), 'The repair is hooked before each query runs.' );
 lunara_box_same( $before, serialize( $GLOBALS['lunara_box_test']['meta'] ), 'No query repair rewrote a row.' );
 lunara_box_same( array(), lunara_box_writes(), 'No query repair logged a write.' );

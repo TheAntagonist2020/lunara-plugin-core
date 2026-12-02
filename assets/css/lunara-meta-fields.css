@@ -117,7 +117,10 @@
 
 /* Row tools: move and remove. */
 .lunara-meta-row-tools {
-    white-space: nowrap;
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
 }
 
 .lunara-meta-move,

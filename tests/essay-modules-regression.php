@@ -159,18 +159,20 @@ $new = array(
 	array( 'layout' => 'inset_frame', 'image' => '301', 'caption' => '', 'side' => 'sideways' ),
 	array( 'layout' => 'prose', 'text' => '' ),
 	array( 'layout' => 'video_spread', 'video' => 'javascript:alert(1)', 'note' => 'Kept without a video' ),
+	array( 'layout' => 'video_spread', 'video' => 'the trailer on the studio site', 'note' => 'Words are not an address' ),
 );
 lunara_box_true( Lunara_Essays::set_modules( 71, $new ), 'A new essay saves.' );
-lunara_box_same( array( 'pullquote', 'inset_frame', 'video_spread' ), get_post_meta( 71, 'essay_modules' ), 'The parent row holds the ordered layout names; an unknown layout and an empty module are dropped.' );
+lunara_box_same( array( 'pullquote', 'inset_frame', 'video_spread', 'video_spread' ), get_post_meta( 71, 'essay_modules' ), 'The parent row holds the ordered layout names; an unknown layout and an empty module are dropped.' );
 lunara_box_same( 'field_lunara_essay_modules', get_post_meta( 71, '_essay_modules' ), 'The parent reference row is written.' );
 lunara_box_same(
 	array(
 		array( 'layout' => 'pullquote', 'quote' => "It's \"alive\" \\ still", 'attribution' => 'A voice' ),
 		array( 'layout' => 'inset_frame', 'image' => '301', 'caption' => '', 'side' => 'right' ),
 		array( 'layout' => 'video_spread', 'video' => '', 'note' => 'Kept without a video' ),
+		array( 'layout' => 'video_spread', 'video' => '', 'note' => 'Words are not an address' ),
 	),
 	lunara_essay_stored_shape( 71 ),
-	'Values land in essay_modules_{i}_{sub}: quotes and a backslash intact, an unknown side set to the default, an unsafe address cleared.'
+	'Values land in essay_modules_{i}_{sub}: quotes and a backslash intact, an unknown side set to the default, a script address and plain words cleared.'
 );
 lunara_box_same( lunara_essay_stored_shape( 71 ), Lunara_Essays::get_modules( 71 ), 'The native reader returns what the writer stored.' );
 lunara_box_true( ! Lunara_Essays::set_modules( 20, $new ), 'A post type without essays refuses the write.' );
@@ -193,7 +195,9 @@ lunara_box_same( 'Passage 20', get_post_meta( 73, 'essay_modules_19_text' ), 'Th
 lunara_box_same( '', get_post_meta( 73, 'essay_modules_20_text' ), 'Nothing is stored past the cap.' );
 
 // 3. The box: hooks, and the screens it appears on.
+$GLOBALS['lunara_box_test']['translations'] = 0;
 Lunara_Essays::init();
+lunara_box_same( 0, $GLOBALS['lunara_box_test']['translations'], 'Hooking the box while plugins load translates nothing.' );
 $actions = $GLOBALS['lunara_box_test']['actions'];
 foreach ( array( 'journal', 'post', 'review' ) as $post_type ) {
 	lunara_box_true( isset( $actions[ 'add_meta_boxes_' . $post_type ], $actions[ 'save_post_' . $post_type ] ), "The Essay Builder box and its save handler are hooked on {$post_type}." );
@@ -341,7 +345,7 @@ $GLOBALS['lunara_box_test']['actions']  = array();
 $GLOBALS['lunara_box_test']['is_admin'] = false;
 Lunara_Essays::init();
 lunara_box_same( array(), $GLOBALS['lunara_box_test']['actions'], 'A public request registers no editor hook.' );
-lunara_box_same( 3, count( Lunara_Essays::get_modules( 71 ) ), 'A public request still reads the essay.' );
+lunara_box_same( 4, count( Lunara_Essays::get_modules( 71 ) ), 'A public request still reads the essay.' );
 
 // 10. An autosave changes nothing. Checked last: the constant cannot be removed.
 define( 'DOING_AUTOSAVE', true );

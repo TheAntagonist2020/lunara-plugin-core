@@ -36,19 +36,29 @@ $GLOBALS['lunara_box_test'] = array(
 	'is_admin'   => true,
 	'found'      => array(),
 	'queries'    => array(),
+	'translations' => 0,
 );
 
 // Field-plugin tripwire. CI runs each test twice: with the functions defined
 // to throw, and with LUNARA_FIELD_PLUGIN=absent, where none of them exists.
 require __DIR__ . '/field-plugin-tripwire-fixture.php';
 
-function __( $text ) { return $text; }
-function esc_html__( $text ) { return htmlspecialchars( $text, ENT_QUOTES, 'UTF-8' ); }
-function esc_attr__( $text ) { return htmlspecialchars( $text, ENT_QUOTES, 'UTF-8' ); }
+// Each translation call is counted. Code that runs while plugins load must
+// not translate: WordPress reports a text domain loaded before "init".
+function __( $text ) { ++$GLOBALS['lunara_box_test']['translations']; return $text; }
+function esc_html__( $text ) { ++$GLOBALS['lunara_box_test']['translations']; return htmlspecialchars( $text, ENT_QUOTES, 'UTF-8' ); }
+function esc_attr__( $text ) { ++$GLOBALS['lunara_box_test']['translations']; return htmlspecialchars( $text, ENT_QUOTES, 'UTF-8' ); }
 function esc_html( $text ) { return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8' ); }
 function esc_attr( $text ) { return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8' ); }
 function esc_textarea( $text ) { return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8' ); }
-function esc_url_raw( $value ) { return preg_match( '#^(https?:)?//#i', (string) $value ) ? (string) $value : ''; }
+// Like WordPress: a bad scheme is refused, and text with no scheme gets
+// "http://" in front. Code must not lean on this function to reject words.
+function esc_url_raw( $value ) {
+	$value = trim( (string) $value );
+	if ( '' === $value || preg_match( '#^(javascript|data|vbscript):#i', $value ) ) { return ''; }
+	if ( ! preg_match( '#^[a-z][a-z0-9+.\-]*:#i', $value ) && ! in_array( $value[0], array( '/', '#', '?' ), true ) ) { $value = 'http://' . $value; }
+	return str_replace( ' ', '%20', $value );
+}
 function absint( $value ) { return abs( (int) $value ); }
 function sanitize_key( $value ) { return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $value ) ); }
 function sanitize_text_field( $value ) { return trim( preg_replace( '/[\r\n\t ]+/', ' ', strip_tags( (string) $value ) ) ); }

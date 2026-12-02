@@ -128,7 +128,9 @@ function lunara_entity_admin_meta( $post_id ) {
 }
 
 // 1. Hooks and boxes.
+$GLOBALS['lunara_box_test']['translations'] = 0;
 Lunara_Entity_Admin::init();
+lunara_box_same( 0, $GLOBALS['lunara_box_test']['translations'], 'Hooking the boxes while plugins load translates nothing.' );
 $actions = $GLOBALS['lunara_box_test']['actions'];
 foreach ( array( 'movie', 'person', 'ledger_entry' ) as $post_type ) {
 	lunara_box_true( isset( $actions[ 'add_meta_boxes_' . $post_type ], $actions[ 'save_post_' . $post_type ] ), "The {$post_type} box and its save handler must be hooked." );
@@ -323,14 +325,14 @@ lunara_box_same( array( '31', '32', '33' ), get_post_meta( 20, 'directors' ), 'A
 // 8. A value that cannot be understood is refused, the old value stays, and the editor is told.
 $form                                       = lunara_entity_admin_form( 20 );
 $form['lunara_entity']['release_date']      = 'next spring';
-$form['lunara_entity']['tmdb_backdrop_url'] = 'javascript:alert(1)';
+$form['lunara_entity']['tmdb_backdrop_url'] = 'not a url';
 $form['lunara_entity']['imdb_title_id']     = 'parasite';
 $form['lunara_entity']['tmdb_movie_id']     = 'abc';
 $form['lunara_entity']['backdrop_image']    = '300';
 $form['lunara_entity']['countries']         = 'South Korea';
 lunara_entity_admin_save( 20, $form );
 lunara_box_same( '20250102', get_post_meta( 20, 'release_date' ), 'A date that is not a date keeps the old date.' );
-lunara_box_same( 'https://image.example.test/old.jpg', get_post_meta( 20, 'tmdb_backdrop_url' ), 'An unsafe URL keeps the old URL.' );
+lunara_box_same( 'https://image.example.test/old.jpg', get_post_meta( 20, 'tmdb_backdrop_url' ), 'Words that are not a web address keep the old URL.' );
 lunara_box_same( 'tt6751668', get_post_meta( 20, 'imdb_title_id' ), 'A malformed IMDb ID keeps the old identity.' );
 lunara_box_same( '204', get_post_meta( 20, 'backdrop_image' ), 'An attachment that is not an image keeps the old backdrop.' );
 lunara_box_same( 'South Korea', get_post_meta( 20, 'countries' ), 'The valid fields of the same save are stored.' );
@@ -343,6 +345,30 @@ $notice_html                          = lunara_box_render( function () { Lunara_
 $_GET                                 = array();
 lunara_box_same( 5, ( new DOMXPath( lunara_box_dom( $notice_html ) ) )->query( '//li' )->length, 'The edit screen lists every refused field once.' );
 lunara_box_true( ! isset( $GLOBALS['lunara_box_test']['transients']['lunara_entity_notice_20_7'] ), 'The notice is shown once.' );
+
+// A script address is refused the same way. In the table, a link that is
+// not a web address is cleared and its row is kept.
+$form                                       = lunara_entity_admin_form( 20 );
+$form['lunara_entity']['tmdb_backdrop_url'] = 'javascript:alert(1)';
+$form['lunara_entity']['where_to_watch']    = array(
+	array( 'provider_name' => 'Words', 'access_type' => 'stream', 'url' => 'see the provider site' ),
+	array( 'provider_name' => 'Script', 'access_type' => 'borrow', 'url' => 'javascript:alert(1)' ),
+	array( 'provider_name' => 'Good', 'access_type' => 'buy', 'url' => 'https://example.test/good?a=1&b=2' ),
+);
+lunara_entity_admin_save( 20, $form );
+lunara_box_same( 'https://image.example.test/old.jpg', get_post_meta( 20, 'tmdb_backdrop_url' ), 'A script address keeps the old URL.' );
+lunara_box_same(
+	array(
+		array( 'provider_name' => 'Words', 'access_type' => 'stream', 'url' => '' ),
+		array( 'provider_name' => 'Script', 'access_type' => '', 'url' => '' ),
+		array( 'provider_name' => 'Good', 'access_type' => 'buy', 'url' => 'https://example.test/good?a=1&b=2' ),
+	),
+	lunara_entity_admin_row_shape( 20 ),
+	'A row link must be a web address; an unknown access type is cleared; a good row is stored as typed.'
+);
+$form = lunara_entity_admin_form( 20 );
+unset( $form['lunara_entity']['where_to_watch'] );
+lunara_entity_admin_save( 20, $form );
 
 // A valid identity is stored in lower case. An emptied image field clears the backdrop.
 $form                                    = lunara_entity_admin_form( 20 );

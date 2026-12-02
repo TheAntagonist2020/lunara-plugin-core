@@ -241,7 +241,13 @@ final class Lunara_Essays {
                 $value = sanitize_key( $value );
                 return isset( $definition['choices'][ $value ] ) ? $value : (string) $definition['default'];
             case 'url':
-                $value = esc_url_raw( trim( $value ) );
+                // Check the scheme first. WordPress puts "http://" in front
+                // of any text that has no scheme.
+                $value = trim( $value );
+                if ( ! preg_match( '#^https?://#i', $value ) ) {
+                    return '';
+                }
+                $value = esc_url_raw( $value );
                 return preg_match( '#^https?://#i', $value ) ? $value : '';
         }
 
