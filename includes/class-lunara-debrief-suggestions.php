@@ -550,7 +550,8 @@ final class Lunara_Debrief_Suggestions {
     }
 
     /**
-     * Normalize one ACF relationship field to ordered positive IDs.
+     * Normalize one relationship row to ordered positive IDs. String IDs
+     * and integer IDs both read.
      *
      * @param int    $post_id Post ID.
      * @param string $meta_key Meta key.

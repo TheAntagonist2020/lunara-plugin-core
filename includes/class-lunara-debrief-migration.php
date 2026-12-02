@@ -1005,10 +1005,10 @@ final class Lunara_Debrief_Migration {
     }
 
     /**
-     * Create a planned ACF write descriptor without performing it.
+     * Describe a planned field write without performing it.
      *
      * @param string $field_name Field name.
-     * @param string $field_key ACF field key.
+     * @param string $field_key Historical field key, kept as data.
      * @param mixed  $before Existing value.
      * @param mixed  $after Proposed value.
      * @param string $source Legacy source key.
@@ -1016,7 +1016,7 @@ final class Lunara_Debrief_Migration {
      */
     private static function planned_write( $field_name, $field_key, $before, $after, $source ) {
         return array(
-            'operation'  => 'update_field',
+            'operation'  => 'write_field',
             'field_name' => $field_name,
             'field_key'  => $field_key,
             'before'     => $before,
