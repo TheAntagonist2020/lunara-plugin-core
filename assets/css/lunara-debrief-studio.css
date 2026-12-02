@@ -1,40 +1,132 @@
-.acf-postbox[data-key="group_lunara_review_trinity"] {
+/* Debrief Studio: the native meta box on the Review editor. Private admin UI. */
+#lunara_debrief_studio {
     border-color: #9a7a2f;
     box-shadow: 0 1px 2px rgba(13, 24, 35, 0.12);
 }
 
-.acf-postbox[data-key="group_lunara_review_trinity"] > .postbox-header {
+#lunara_debrief_studio > .postbox-header {
     border-bottom-color: #d9c58b;
     background: #f8f4e8;
 }
 
-.acf-postbox[data-key="group_lunara_review_trinity"] > .postbox-header h2 {
+#lunara_debrief_studio > .postbox-header h2 {
     color: #182938;
     font-family: Georgia, "Times New Roman", serif;
     font-size: 18px;
 }
 
-.acf-postbox[data-key="group_lunara_review_trinity"] .acf-tab-wrap {
+#lunara_debrief_studio > .inside {
+    margin: 0;
+    padding: 0;
+}
+
+.lunara-debrief-section {
+    border-top: 1px solid #d6dde1;
+}
+
+.lunara-debrief-section:first-child {
+    border-top: 0;
+}
+
+.lunara-debrief-section-title {
+    margin: 0;
+    padding: 10px 16px;
+    border-bottom: 3px solid #d0ad50;
     background: #132534;
-}
-
-.acf-postbox[data-key="group_lunara_review_trinity"] .acf-tab-group {
-    border-bottom: 0;
-    padding: 0 12px;
-}
-
-.acf-postbox[data-key="group_lunara_review_trinity"] .acf-tab-group li a {
-    border: 0;
-    border-bottom: 3px solid transparent;
-    background: transparent;
-    color: #dbe4ea;
+    color: #fff;
+    font-size: 13px;
     font-weight: 600;
 }
 
-.acf-postbox[data-key="group_lunara_review_trinity"] .acf-tab-group li.active a {
-    border-bottom-color: #d0ad50;
+.lunara-debrief-section-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    padding: 16px;
+}
+
+/* A pairing lane: the film picker beside its editorial reason. */
+.lunara-debrief-section-theme_echo .lunara-debrief-section-body,
+.lunara-debrief-section-counter_program .lunara-debrief-section-body,
+.lunara-debrief-section-career_context .lunara-debrief-section-body {
+    grid-template-columns: minmax(0, 38fr) minmax(0, 62fr);
+}
+
+.lunara-debrief-field {
+    min-width: 0;
+}
+
+.lunara-debrief-label {
+    display: block;
+    margin: 0 0 6px;
+    color: #172b3a;
+    font-weight: 600;
+}
+
+.lunara-debrief-search-label {
+    margin-top: 12px;
+}
+
+.lunara-debrief-field select,
+.lunara-debrief-field input[type="search"],
+.lunara-debrief-field textarea {
+    width: 100%;
+    max-width: none;
+    box-sizing: border-box;
+}
+
+.lunara-debrief-field .description {
+    margin: 6px 0 0;
+}
+
+.lunara-debrief-search-status {
+    min-height: 18px;
+    margin: 6px 0 0;
+    color: #536572;
+}
+
+.lunara-debrief-results {
+    max-height: 264px;
+    margin: 6px 0 0;
+    overflow-y: auto;
+    border: 1px solid #c9d2d8;
     background: #fff;
-    color: #142634;
+}
+
+.lunara-debrief-results li {
+    margin: 0;
+    border-top: 1px solid #e3e8eb;
+}
+
+.lunara-debrief-results li:first-child {
+    border-top: 0;
+}
+
+.lunara-debrief-result {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 12px;
+    border: 0;
+    background: transparent;
+    color: #172b3a;
+    font-size: 13px;
+    line-height: 1.4;
+    text-align: left;
+    cursor: pointer;
+}
+
+.lunara-debrief-result:hover,
+.lunara-debrief-result:focus {
+    background: #fbf8ef;
+    box-shadow: inset 3px 0 0 #9a7a2f;
+    outline: 0;
+}
+
+.lunara-debrief-result-meta {
+    display: block;
+    color: #536572;
+    font-size: 13px;
 }
 
 .lunara-debrief-source {
@@ -313,8 +405,10 @@
 }
 
 @media (max-width: 782px) {
-    .acf-postbox[data-key="group_lunara_review_trinity"] .acf-field[data-width] {
-        width: 100% !important;
+    .lunara-debrief-section-theme_echo .lunara-debrief-section-body,
+    .lunara-debrief-section-counter_program .lunara-debrief-section-body,
+    .lunara-debrief-section-career_context .lunara-debrief-section-body {
+        grid-template-columns: minmax(0, 1fr);
     }
 
     .lunara-debrief-source,

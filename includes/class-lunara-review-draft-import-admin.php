@@ -10,6 +10,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once __DIR__ . '/class-lunara-review-metadata.php';
+require_once __DIR__ . '/class-lunara-debrief-contract.php';
 
 final class Lunara_Review_Draft_Import_Admin {
 
@@ -321,14 +322,6 @@ final class Lunara_Review_Draft_Import_Admin {
             return $importable;
         }
 
-        if ( ! function_exists( 'get_field' ) || ! function_exists( 'update_field' ) ) {
-            return new WP_Error(
-                'acf_unavailable',
-                __( 'ACF Pro must be active before a Review draft can be imported safely.', 'lunara-core' ),
-                array( 'status' => 503 )
-            );
-        }
-
         if ( hash_equals( (string) get_post_meta( $review_id, self::HASH_META, true ), $hash ) ) {
             return rest_ensure_response( array( 'valid' => true, 'alreadyImported' => true ) );
         }
@@ -464,12 +457,44 @@ final class Lunara_Review_Draft_Import_Admin {
     }
 
     /**
+     * Whether the harvest is inside its own wp_update_post() call.
+     *
+     * That call fires save_post_review again with the editor form still in
+     * the request. A form handler asks this and returns, so it does not
+     * write the older form values over the fields the harvest just filled.
+     *
+     * @return bool
+     */
+    public static function is_harvesting() {
+        return self::$harvesting_embedded_debrief;
+    }
+
+    /**
+     * Whether this request is the Classic Editor form of that Review.
+     *
+     * The form carries the Review Controls nonce and the Review's ID. Quick
+     * Edit, Bulk Edit and a save made by code carry neither.
+     *
+     * @param int $review_id Review being saved.
+     * @return bool
+     */
+    private static function is_editor_form_save( $review_id ) {
+        return isset( $_POST['lunara_debrief_nonce'], $_POST['post_ID'] )
+            && is_scalar( $_POST['lunara_debrief_nonce'] )
+            && is_scalar( $_POST['post_ID'] )
+            && absint( wp_unslash( $_POST['post_ID'] ) ) === absint( $review_id )
+            && wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['lunara_debrief_nonce'] ) ), 'lunara_debrief_nonce' );
+    }
+
+    /**
      * Harvest a pasted inline Debrief from Classic Editor saves.
      *
      * The full importer remains the safest path for new drafts. This hook is
-     * deliberately narrow: it runs only when saved Review content still
-     * contains the LUNARA DEBRIEF marker, fills empty Debrief fields, and then
-     * removes the inline duplicate from the article body.
+     * deliberately narrow: it runs only when the editor saves the Review
+     * from its Classic Editor form and the saved content still contains the
+     * LUNARA DEBRIEF marker. It fills empty Debrief fields and then removes
+     * the inline duplicate from the article body. Quick Edit, Bulk Edit, an
+     * autosave and a save made by code leave the body and the fields alone.
      *
      * @param int     $review_id Review post ID.
      * @param WP_Post $post      Saved Review post.
@@ -492,6 +517,12 @@ final class Lunara_Review_Draft_Import_Admin {
             return;
         }
 
+        // A background autosave of a draft saves the real post. It must not
+        // move the Debrief out of the text while the editor is still typing.
+        if ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) {
+            return;
+        }
+
         if ( function_exists( 'wp_is_post_autosave' ) && wp_is_post_autosave( $review_id ) ) {
             return;
         }
@@ -500,11 +531,7 @@ final class Lunara_Review_Draft_Import_Admin {
             return;
         }
 
-        if ( ! current_user_can( 'edit_post', $review_id ) ) {
-            return;
-        }
-
-        if ( ! function_exists( 'get_field' ) || ! function_exists( 'update_field' ) ) {
+        if ( ! current_user_can( 'edit_post', $review_id ) || ! self::is_editor_form_save( $review_id ) ) {
             return;
         }
 
@@ -547,17 +574,23 @@ final class Lunara_Review_Draft_Import_Admin {
 
         $clean_content = (string) $parsed['content'];
         if ( (string) $post->post_content !== $clean_content ) {
+            // The flag must not stay on when a save hook throws and the
+            // caller catches it. Every later Review save in the same
+            // process would be skipped.
             self::$harvesting_embedded_debrief = true;
-            $updated = wp_update_post(
-                wp_slash(
-                    array(
-                        'ID'           => $review_id,
-                        'post_content' => $clean_content,
-                    )
-                ),
-                true
-            );
-            self::$harvesting_embedded_debrief = false;
+            try {
+                $updated = wp_update_post(
+                    wp_slash(
+                        array(
+                            'ID'           => $review_id,
+                            'post_content' => $clean_content,
+                        )
+                    ),
+                    true
+                );
+            } finally {
+                self::$harvesting_embedded_debrief = false;
+            }
 
             if ( is_wp_error( $updated ) ) {
                 return;
@@ -686,8 +719,8 @@ final class Lunara_Review_Draft_Import_Admin {
 
         foreach ( Lunara_Debrief_Contract::roles() as $role => $definition ) {
             $debrief[ $role ] = array(
-                'movie'  => function_exists( 'get_field' ) && ! empty( get_field( $definition['movie_field'], $review_id, false ) ),
-                'reason' => function_exists( 'get_field' ) && '' !== trim( (string) get_field( $definition['reason_field'], $review_id, false ) ),
+                'movie'  => Lunara_Debrief_Contract::read_field( $review_id, $definition['movie_field'] ) > 0,
+                'reason' => '' !== trim( (string) Lunara_Debrief_Contract::read_field( $review_id, $definition['reason_field'] ) ),
             );
         }
 
@@ -747,7 +780,12 @@ final class Lunara_Review_Draft_Import_Admin {
         return true;
     }
 
-    /** Fill canonical Debrief fields when local Movies exist, preserving legacy text. */
+    /**
+     * Fill empty Debrief Studio fields, preserving legacy text.
+     *
+     * Reads and writes plain post meta through the Debrief contract. A movie
+     * relation is filled only when one published local Movie matches.
+     */
     private static function apply_debrief_fields( $review_id, $pairings ) {
         $resolutions = self::pairing_resolutions( $pairings );
         $roles       = Lunara_Debrief_Contract::roles();
@@ -763,11 +801,10 @@ final class Lunara_Review_Draft_Import_Admin {
                 }
             }
 
-            $current_reason = get_field( $definition['reason_field'], $review_id, false );
+            $current_reason = Lunara_Debrief_Contract::read_field( $review_id, $definition['reason_field'] );
             if ( '' === trim( (string) $current_reason ) && ! empty( $pairing['reason'] ) ) {
-                $reason_write = self::update_acf_verified(
+                $reason_write = self::update_debrief_field_verified(
                     $review_id,
-                    $definition['reason_field_key'],
                     $definition['reason_field'],
                     $pairing['reason']
                 );
@@ -777,11 +814,10 @@ final class Lunara_Review_Draft_Import_Admin {
             }
 
             $movie_id = isset( $resolutions[ $role ]['movieId'] ) ? absint( $resolutions[ $role ]['movieId'] ) : 0;
-            $current_movie = get_field( $definition['movie_field'], $review_id, false );
+            $current_movie = Lunara_Debrief_Contract::read_field( $review_id, $definition['movie_field'] );
             if ( $movie_id > 0 && empty( $current_movie ) ) {
-                $movie_write = self::update_acf_verified(
+                $movie_write = self::update_debrief_field_verified(
                     $review_id,
-                    $definition['movie_field_key'],
                     $definition['movie_field'],
                     $movie_id
                 );
@@ -791,11 +827,10 @@ final class Lunara_Review_Draft_Import_Admin {
             }
         }
 
-        $status = get_field( 'debrief_status', $review_id, false );
+        $status = Lunara_Debrief_Contract::read_field( $review_id, 'debrief_status' );
         if ( '' === trim( (string) $status ) ) {
-            $status_write = self::update_acf_verified(
+            $status_write = self::update_debrief_field_verified(
                 $review_id,
-                Lunara_Debrief_Contract::FIELD_STATUS_KEY,
                 'debrief_status',
                 Lunara_Debrief_Contract::STATUS_INCOMPLETE
             );
@@ -839,14 +874,21 @@ final class Lunara_Review_Draft_Import_Admin {
         return $resolved;
     }
 
-    /** Build the legacy editable pairing text without losing the reason. */
+    /**
+     * Build the legacy editable pairing text without losing the reason.
+     *
+     * The IMDb ID goes last, as in the text Debrief Studio builds. The theme
+     * prints this text when the structured Debrief cannot be shown. With the
+     * ID before the reason, its parser read "| IMDb:" as part of the title
+     * and lost the year.
+     */
     private static function legacy_pairing_value( $pairing ) {
         $title  = isset( $pairing['title'] ) ? trim( (string) $pairing['title'] ) : '';
         $year   = isset( $pairing['year'] ) ? absint( $pairing['year'] ) : 0;
         $imdb   = isset( $pairing['imdb_id'] ) ? trim( (string) $pairing['imdb_id'] ) : '';
         $reason = isset( $pairing['reason'] ) ? trim( (string) $pairing['reason'] ) : '';
 
-        return trim( $title . ( $year ? ' (' . $year . ')' : '' ) . ( $imdb ? ' | IMDb: ' . $imdb : '' ) . ( $reason ? ' — ' . $reason : '' ) );
+        return trim( $title . ( $year ? ' (' . $year . ')' : '' ) . ( $reason ? ' — ' . $reason : '' ) . ( $imdb ? ' | IMDb: ' . $imdb : '' ) );
     }
 
     /** Find the first normalized metadata value. */
@@ -914,48 +956,52 @@ final class Lunara_Review_Draft_Import_Admin {
         return ! Lunara_Review_Metadata::is_empty( $review_id, $key );
     }
 
-    /** Persist and re-read post metadata so silent failures cannot pass. */
+    /**
+     * Persist post metadata and read it back, so a silent failure cannot pass.
+     *
+     * Success is what the row holds afterwards. update_post_meta() returns
+     * false for a value that is already stored, and a retry of a pending
+     * import writes the same record again.
+     */
     private static function update_meta_verified( $review_id, $key, $value ) {
-        $current = Lunara_Review_Metadata::read( $review_id, $key );
-        if ( self::stored_value_matches( $current, $value ) ) {
-            return true;
+        // One of the fifteen Review keys. The writer stores the value and
+        // its marker and reads both back.
+        if ( isset( Lunara_Review_Metadata::fields()[ 'field_' . ltrim( $key, '_' ) ] ) ) {
+            if ( self::stored_value_matches( Lunara_Review_Metadata::read( $review_id, $key ), $value ) ) {
+                return true;
+            }
+
+            return Lunara_Review_Metadata::write( $review_id, $key, $value ) ? true : self::persistence_error( 'meta:' . $key );
         }
 
-        $mapped = isset( Lunara_Review_Metadata::fields()[ 'field_' . ltrim( $key, '_' ) ] );
-        $updated = $mapped
-            ? Lunara_Review_Metadata::write( $review_id, $key, $value )
-            : update_post_meta( $review_id, $key, wp_slash( $value ) );
-        $stored  = get_post_meta( $review_id, $key, true );
-        if ( false === $updated || ! self::stored_value_matches( $stored, $value ) ) {
-            return self::persistence_error( 'meta:' . $key );
+        if ( ! self::stored_value_matches( get_post_meta( $review_id, $key, true ), $value ) ) {
+            update_post_meta( $review_id, $key, wp_slash( $value ) );
+        }
+
+        return self::stored_value_matches( get_post_meta( $review_id, $key, true ), $value ) ? true : self::persistence_error( 'meta:' . $key );
+    }
+
+    /**
+     * Persist one Debrief Studio field in post meta and read it back.
+     *
+     * The contract sanitizes the value, stores it under the same key the
+     * Studio uses, and reports success only when the readback matches.
+     */
+    private static function update_debrief_field_verified( $review_id, $field_name, $value ) {
+        if ( ! Lunara_Debrief_Contract::write_field( $review_id, $field_name, $value ) ) {
+            return self::persistence_error( 'debrief:' . $field_name );
         }
 
         return true;
     }
 
-    /** Persist and re-read an ACF field using its stable key and field name. */
-    private static function update_acf_verified( $review_id, $field_key, $field_name, $value ) {
-        $current = get_field( $field_name, $review_id, false );
-        if ( self::stored_value_matches( $current, $value ) ) {
-            return true;
-        }
-
-        $updated = update_field( $field_key, $value, $review_id );
-        $stored  = get_field( $field_name, $review_id, false );
-        if ( false === $updated || ! self::stored_value_matches( $stored, $value ) ) {
-            return self::persistence_error( 'acf:' . $field_name );
-        }
-
-        return true;
-    }
-
-    /** Compare WordPress/ACF scalar coercions while preserving array shape. */
+    /** Compare WordPress scalar coercions while preserving array shape. */
     private static function stored_value_matches( $stored, $expected ) {
         if ( is_array( $expected ) || is_object( $expected ) ) {
             return $stored == $expected;
         }
 
-        return (string) $stored === (string) $expected;
+        return is_scalar( $stored ) && (string) $stored === (string) $expected;
     }
 
     /** Build one stable write-failure response with the failed target. */

@@ -54,6 +54,14 @@ jobs:
           set -e
           php tests/core-lifecycle-regression.php
           php tests/review-metadata-regression.php
+          php tests/entity-meta-regression.php
+          php tests/relationship-read-regression.php
+
+      - name: Native editor boxes
+        run: |
+          set -e
+          php tests/entity-admin-regression.php
+          php tests/essay-modules-regression.php
 
       - name: Brand name in visible copy
         run: php tests/brand-name-regression.php
@@ -74,6 +82,8 @@ jobs:
           set -e
           node tests/review-draft-import-browser.js
           node tests/review-draft-editor-browser.js
+          node tests/debrief-studio-browser.js
+          node tests/meta-fields-browser.js
 
       - name: Debrief data contracts
         run: php tests/debrief-contract-regression.php
@@ -111,17 +121,38 @@ jobs:
           set -e
           php tests/review-draft-parser-regression.php
           php tests/review-draft-import-admin-regression.php
+          php tests/review-form-harvest-regression.php
           php tests/review-workspace-regression.php
 
       - name: Review identity, artwork, and Site Studio contracts
         run: |
           set -e
           php tests/review-cpt-workspace-regression.php
+          php tests/review-library-identity-regression.php
           php tests/review-image-studio-regression.php
           php tests/review-artwork-queue-regression.php
           php tests/review-artwork-hydration-regression.php
           php tests/review-artwork-backfill-regression.php
           php tests/site-studio-bridge-regression.php
+
+      # The same tests with no field-plugin function defined at all, as on
+      # the live site. The default runs above define them as tripwires.
+      - name: Field plugin absent
+        run: |
+          set -e
+          LUNARA_FIELD_PLUGIN=absent php tests/entity-meta-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/relationship-read-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/entity-admin-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/essay-modules-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/review-metadata-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/movie-entity-schema-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/debrief-studio-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/movie-import-admin-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/review-draft-import-admin-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/review-form-harvest-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/graph-growth-identity-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/review-image-studio-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/review-library-identity-regression.php
 
       - name: PHP syntax
         run: |

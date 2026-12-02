@@ -9,6 +9,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/class-lunara-review-metadata.php';
+
 final class Lunara_Review_Admin {
 
 	/** Register Review-only admin hooks. */
@@ -57,8 +59,8 @@ final class Lunara_Review_Admin {
 		}
 
 		if ( 'lunara_review_identity' === $column ) {
-			$year     = trim( (string) get_post_meta( $post_id, '_lunara_year', true ) );
-			$imdb_id  = self::normalize_imdb_id( get_post_meta( $post_id, '_lunara_imdb_title_id', true ) );
+			$year     = trim( Lunara_Review_Metadata::read( $post_id, '_lunara_year' ) );
+			$imdb_id  = self::normalize_imdb_id( Lunara_Review_Metadata::read( $post_id, '_lunara_imdb_title_id' ) );
 			$movie_id = absint( get_post_meta( $post_id, '_lunara_review_movie_id', true ) );
 			if ( '' !== $year ) {
 				echo '<strong>' . esc_html( $year ) . '</strong><br>';
@@ -75,7 +77,7 @@ final class Lunara_Review_Admin {
 		}
 
 		if ( 'lunara_review_score' === $column ) {
-			$score = trim( (string) get_post_meta( $post_id, '_lunara_score', true ) );
+			$score = trim( Lunara_Review_Metadata::read( $post_id, '_lunara_score' ) );
 			echo '' !== $score ? '<strong>' . esc_html( $score ) . '/5</strong>' : '&mdash;';
 			return;
 		}

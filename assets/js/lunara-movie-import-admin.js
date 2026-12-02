@@ -197,8 +197,9 @@
     }
 
     function selectImportedMovie(launcher, movie) {
-        var field = launcher ? launcher.closest('.acf-field') : null;
-        var input = select(field, 'select');
+        // The launcher sits inside the native Debrief Studio film field.
+        var field = launcher ? launcher.closest('[data-lunara-debrief-film-field]') : null;
+        var input = select(field, 'select[data-lunara-debrief-movie]');
         var movieId = movie && Number(movie.id || 0);
         if (!input || !movieId) {
             return false;
@@ -211,17 +212,12 @@
         if (!option) {
             option = document.createElement('option');
             option.value = value;
-            option.textContent = text(movie.title) + (text(movie.status) === 'draft' ? ' — Draft' : '');
+            option.textContent = text(movie.title) + (text(movie.status) === 'draft' ? ' - Draft' : '');
             input.appendChild(option);
         }
         option.selected = true;
         input.value = value;
-
-        if (window.jQuery) {
-            window.jQuery(input).trigger('change');
-        } else {
-            input.dispatchEvent(new Event('change', { bubbles: true }));
-        }
+        input.dispatchEvent(new Event('change', { bubbles: true }));
         return input.value === value;
     }
 

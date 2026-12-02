@@ -15,6 +15,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/class-lunara-review-metadata.php';
+
 final class Lunara_Graph_Growth {
 
 	public static function init() {
@@ -40,7 +42,7 @@ final class Lunara_Graph_Growth {
 		}
 
 		$tt = Lunara_Debrief_Contract::normalize_imdb_title_id(
-			get_post_meta( $post->ID, '_lunara_imdb_title_id', true )
+			Lunara_Review_Metadata::read( $post->ID, '_lunara_imdb_title_id' )
 		);
 		if ( '' === $tt ) {
 			return;

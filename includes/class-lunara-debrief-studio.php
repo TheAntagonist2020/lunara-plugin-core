@@ -2,6 +2,10 @@
 /**
  * Review-owned Debrief Studio administration.
  *
+ * A native meta box on the Review editor. It reads and writes the same eight
+ * post meta keys the Studio has always used, through the Debrief contract.
+ * It needs no field plugin. This screen is private admin UI.
+ *
  * @package Lunara_Core
  */
 
@@ -9,68 +13,66 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+require_once __DIR__ . '/class-lunara-debrief-contract.php';
+require_once __DIR__ . '/class-lunara-form-copy.php';
+
 final class Lunara_Debrief_Studio {
 
-    const FIELD_GROUP_KEY = 'group_lunara_review_trinity';
+    const META_BOX_ID   = 'lunara_debrief_studio';
+    const NONCE_ACTION  = 'lunara_debrief_studio_save';
+    const NONCE_NAME    = 'lunara_debrief_studio_nonce';
+    const FIELD_NAME    = 'lunara_debrief_studio';
+    const COPY_NAME     = 'lunara_debrief_studio_copy';
+    const SEARCH_ACTION = 'lunara_debrief_studio_movie_search';
+    const MOVIE_HOOK    = 'lunara_debrief_studio_movie_field';
+    const SEARCH_LIMIT  = 12;
 
     /**
      * Whether the structured Studio can replace the legacy text inputs.
      *
+     * The Studio needs Film Dossiers to pick from, and nothing else.
+     *
      * @return bool
      */
     public static function is_available() {
-        return function_exists( 'acf_add_local_field_group' )
-            && function_exists( 'post_type_exists' )
-            && post_type_exists( 'movie' );
+        return function_exists( 'post_type_exists' ) && post_type_exists( 'movie' );
     }
 
     /**
      * Register admin-only Studio hooks.
      */
     public static function init() {
-        add_action( 'acf/init', array( __CLASS__, 'register_field_group' ) );
+        add_action( 'add_meta_boxes_review', array( __CLASS__, 'add_meta_box' ) );
+        add_action( 'save_post_review', array( __CLASS__, 'save' ), 20, 2 );
         add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue_assets' ) );
-        add_action( 'acf/validate_save_post', array( __CLASS__, 'validate_submission' ) );
-        add_action(
-            'acf/render_field/key=' . Lunara_Debrief_Contract::FIELD_SOURCE_SUMMARY_KEY,
-            array( __CLASS__, 'render_source_summary' )
-        );
-        add_action(
-            'acf/render_field/key=' . Lunara_Debrief_Contract::FIELD_PREVIEW_KEY,
-            array( __CLASS__, 'render_preview' )
-        );
+        add_action( 'wp_ajax_' . self::SEARCH_ACTION, array( __CLASS__, 'ajax_movie_search' ) );
+        add_action( 'admin_notices', array( __CLASS__, 'render_held_notice' ) );
     }
 
     /**
-     * Register the Review-owned Studio independently from the entity module.
+     * Add the Studio box to the Review editor.
      */
-    public static function register_field_group() {
-        if ( ! function_exists( 'acf_add_local_field_group' ) ) {
+    public static function add_meta_box() {
+        if ( ! self::is_available() ) {
             return;
         }
 
-        acf_add_local_field_group(
-            array(
-                'key'    => self::FIELD_GROUP_KEY,
-                'title'  => 'Debrief Studio',
-                'fields' => Lunara_Debrief_Contract::acf_fields(),
-                'location' => array(
-                    array(
-                        array(
-                            'param'    => 'post_type',
-                            'operator' => '==',
-                            'value'    => 'review',
-                        ),
-                    ),
-                ),
-                'position' => 'normal',
-                'style'    => 'default',
-            )
+        add_meta_box(
+            self::META_BOX_ID,
+            __( 'Debrief Studio', 'lunara-core' ),
+            array( __CLASS__, 'render_meta_box' ),
+            'review',
+            'normal',
+            'high'
         );
+
+        // WordPress's own Custom Fields box lists the Studio keys and posts
+        // every one back on each save, through the registered sanitizers.
+        remove_meta_box( 'postcustom', 'review', 'normal' );
     }
 
     /**
-     * Load Studio styling only on Review edit screens.
+     * Load Studio assets only on Review edit screens.
      *
      * @param string $hook Admin hook suffix.
      */
@@ -93,35 +95,517 @@ final class Lunara_Debrief_Studio {
             array(),
             $version
         );
+
+        if ( ! self::is_available() ) {
+            return;
+        }
+
+        $js_path = LUNARA_CORE_DIR . 'assets/js/lunara-debrief-studio.js';
+        wp_enqueue_script(
+            'lunara-core-debrief-studio',
+            LUNARA_CORE_URL . 'assets/js/lunara-debrief-studio.js',
+            array(),
+            file_exists( $js_path ) ? (string) filemtime( $js_path ) : LUNARA_CORE_VERSION,
+            true
+        );
+        wp_localize_script(
+            'lunara-core-debrief-studio',
+            'LunaraDebriefStudio',
+            array(
+                'ajaxUrl'  => admin_url( 'admin-ajax.php' ),
+                'action'   => self::SEARCH_ACTION,
+                'nonce'    => wp_create_nonce( self::SEARCH_ACTION ),
+                'reviewId' => self::current_review_id(),
+                'strings'  => array(
+                    'tooShort'  => __( 'Type at least two characters, or an IMDb title ID.', 'lunara-core' ),
+                    'searching' => __( 'Searching Film Dossiers...', 'lunara-core' ),
+                    'none'      => __( 'No Film Dossier matches. Check the spelling, or import the film below.', 'lunara-core' ),
+                    'found'     => __( 'Choose a film from the list.', 'lunara-core' ),
+                    'selected'  => __( 'Selected. Update the Review to save it.', 'lunara-core' ),
+                    'failed'    => __( 'The search could not be completed. Refresh the editor and try again.', 'lunara-core' ),
+                    'draft'     => __( 'Draft', 'lunara-core' ),
+                ),
+            )
+        );
     }
 
     /**
-     * Enforce the exactly-three contract only when an editor marks Debrief
-     * ready or published. Incomplete work remains saveable.
+     * Render the Studio.
+     *
+     * @param WP_Post $post Current Review.
      */
-    public static function validate_submission() {
-        if ( ! self::is_available() || ! function_exists( 'acf_add_validation_error' ) || empty( $_POST['acf'] ) || ! is_array( $_POST['acf'] ) ) {
+    public static function render_meta_box( $post ) {
+        $review_id = is_object( $post ) && isset( $post->ID ) ? absint( $post->ID ) : 0;
+        $values    = self::stored_values( $review_id );
+        $roles     = Lunara_Debrief_Contract::roles();
+        $sections  = array();
+
+        foreach ( Lunara_Debrief_Contract::studio_fields() as $field ) {
+            $sections[ $field['section'] ][] = $field;
+        }
+
+        wp_nonce_field( self::NONCE_ACTION, self::NONCE_NAME );
+
+        echo '<div class="lunara-debrief-studio" data-lunara-debrief-studio data-review-id="' . esc_attr( $review_id ) . '">';
+        foreach ( $sections as $section => $fields ) {
+            if ( 'overview' === $section ) {
+                $title = __( 'Overview', 'lunara-core' );
+            } elseif ( 'preview' === $section ) {
+                $title = __( 'Preview and Readiness', 'lunara-core' );
+            } else {
+                $title = isset( $roles[ $section ]['label'] ) ? $roles[ $section ]['label'] : '';
+            }
+
+            echo '<section class="lunara-debrief-section lunara-debrief-section-' . esc_attr( $section ) . '" data-lunara-debrief-section="' . esc_attr( $section ) . '">';
+            echo '<h3 class="lunara-debrief-section-title">' . esc_html( $title ) . '</h3>';
+            echo '<div class="lunara-debrief-section-body">';
+            foreach ( $fields as $field ) {
+                self::render_field( $field, $review_id, $values );
+            }
+            echo '</div>';
+            echo '</section>';
+        }
+        echo '</div>';
+
+        Lunara_Form_Copy::flush( self::COPY_NAME );
+    }
+
+    /**
+     * Render one Studio field as a plain input.
+     *
+     * The wrapper keeps the field key in data-key. The Review Intake script
+     * finds the reason inputs and the preview by that key. Each control
+     * also adds its hidden copy. See Lunara_Form_Copy.
+     *
+     * @param array<string,mixed> $field     Field definition.
+     * @param int                 $review_id Review ID.
+     * @param array<string,mixed> $values    Stored values by field name.
+     */
+    private static function render_field( $field, $review_id, $values ) {
+        $name    = (string) $field['name'];
+        $type    = (string) $field['type'];
+        $id      = 'lunara-debrief-' . $name;
+        $input   = self::FIELD_NAME . '[' . $name . ']';
+        $copy    = self::COPY_NAME . '[' . $name . ']';
+        $value   = isset( $values[ $name ] ) ? $values[ $name ] : '';
+        $role    = isset( $field['role'] ) ? (string) $field['role'] : '';
+        $classes = array( 'lunara-debrief-field', 'lunara-debrief-field-' . $type );
+        if ( '' !== $role ) {
+            $classes[] = 'lunara-debrief-role-' . $role;
+        }
+
+        echo '<div class="' . esc_attr( implode( ' ', $classes ) ) . '" data-key="' . esc_attr( $field['key'] ) . '" data-name="' . esc_attr( $name ) . '"';
+        if ( 'movie' === $type ) {
+            echo ' data-lunara-debrief-film-field data-role="' . esc_attr( $role ) . '"';
+        }
+        echo '>';
+
+        if ( 'summary' === $type ) {
+            echo '<span class="lunara-debrief-label">' . esc_html( $field['label'] ) . '</span>';
+            self::render_source_summary( $review_id );
+        } elseif ( 'preview' === $type ) {
+            echo '<span class="lunara-debrief-label">' . esc_html( $field['label'] ) . '</span>';
+            echo '<div class="lunara-debrief-preview-slot" data-lunara-debrief-preview>';
+            self::render_preview( $review_id );
+            echo '</div>';
+        } elseif ( 'select' === $type ) {
+            $current = '' !== (string) $value ? (string) $value : (string) $field['default'];
+            $options = '';
+            foreach ( $field['choices'] as $choice => $choice_label ) {
+                $options .= '<option value="' . esc_attr( $choice ) . '"' . ( (string) $choice === $current ? ' selected' : '' ) . '>' . esc_html( $choice_label ) . '</option>';
+            }
+            echo '<label class="lunara-debrief-label" for="' . esc_attr( $id ) . '">' . esc_html( $field['label'] ) . '</label>';
+            echo '<select id="' . esc_attr( $id ) . '" name="' . esc_attr( $input ) . '" autocomplete="off">' . $options . '</select>';
+            Lunara_Form_Copy::select( $copy, $options );
+        } elseif ( 'textarea' === $type ) {
+            echo '<label class="lunara-debrief-label" for="' . esc_attr( $id ) . '">' . esc_html( $field['label'] ) . '</label>';
+            echo '<textarea id="' . esc_attr( $id ) . '" class="widefat" name="' . esc_attr( $input ) . '" rows="' . esc_attr( isset( $field['rows'] ) ? absint( $field['rows'] ) : 3 ) . '" autocomplete="off">' . esc_textarea( (string) $value ) . '</textarea>';
+            Lunara_Form_Copy::textarea( $copy, $value );
+        } elseif ( 'movie' === $type ) {
+            self::render_movie_picker( $field, $id, $input, $copy, absint( $value ) );
+        }
+
+        if ( ! empty( $field['instructions'] ) ) {
+            echo '<p class="description">' . esc_html( $field['instructions'] ) . '</p>';
+        }
+
+        if ( 'movie' === $type ) {
+            /**
+             * Fires under one Studio film picker.
+             *
+             * The private Movie importer prints its launcher here.
+             *
+             * @param array<string,mixed> $field Field with key, name and role.
+             */
+            do_action(
+                self::MOVIE_HOOK,
+                array(
+                    'key'       => $field['key'],
+                    'name'      => $name,
+                    'role'      => $role,
+                    'review_id' => $review_id,
+                )
+            );
+        }
+
+        echo '</div>';
+    }
+
+    /**
+     * Render one searchable Film Dossier picker.
+     *
+     * The select holds the saved value and works with no script. The search
+     * box has no name and no form owner, so it is never submitted and the
+     * Enter key cannot save the Review.
+     *
+     * @param array<string,mixed> $field     Field definition.
+     * @param string              $id        Element ID of the select.
+     * @param string              $input     Input name.
+     * @param string              $copy      Name of the hidden copy.
+     * @param int                 $movie_id  Saved Movie ID.
+     */
+    private static function render_movie_picker( $field, $id, $input, $copy, $movie_id ) {
+        $search_id  = $id . '-search';
+        $results_id = $id . '-results';
+        $choice     = $movie_id ? self::movie_choice( $movie_id ) : array();
+
+        $options = '<option value="">' . esc_html__( 'No film selected', 'lunara-core' ) . '</option>';
+        if ( ! empty( $choice ) ) {
+            $options .= '<option value="' . esc_attr( $choice['id'] ) . '" selected>' . esc_html( $choice['label'] ) . '</option>';
+        } elseif ( $movie_id ) {
+            // Show a stored link the box cannot name, so the editor sees
+            // it. The readiness check reports it.
+            /* translators: %d: post ID. */
+            $options .= '<option value="' . esc_attr( $movie_id ) . '" selected>' . esc_html( sprintf( __( 'Missing Film Dossier #%d', 'lunara-core' ), $movie_id ) ) . '</option>';
+        }
+
+        echo '<label class="lunara-debrief-label" for="' . esc_attr( $id ) . '">' . esc_html( $field['label'] ) . '</label>';
+        echo '<select id="' . esc_attr( $id ) . '" name="' . esc_attr( $input ) . '" autocomplete="off" data-lunara-debrief-movie>' . $options . '</select>';
+        Lunara_Form_Copy::select( $copy, $options );
+
+        echo '<label class="lunara-debrief-label lunara-debrief-search-label" for="' . esc_attr( $search_id ) . '">' . esc_html__( 'Find a Film Dossier', 'lunara-core' ) . '</label>';
+        echo '<input type="search" id="' . esc_attr( $search_id ) . '" class="regular-text" form="' . esc_attr( $id . '-detached' ) . '" autocomplete="off" spellcheck="false" placeholder="' . esc_attr__( 'Title or IMDb ID, for example tt0068646', 'lunara-core' ) . '" aria-controls="' . esc_attr( $results_id ) . '" data-lunara-debrief-movie-search>';
+        echo '<p class="lunara-debrief-search-status" role="status" aria-live="polite" aria-atomic="true" data-lunara-debrief-movie-status></p>';
+        echo '<ul id="' . esc_attr( $results_id ) . '" class="lunara-debrief-results" hidden data-lunara-debrief-movie-results></ul>';
+    }
+
+    /**
+     * Describe one Movie for the picker.
+     *
+     * @param int $movie_id Movie post ID.
+     * @return array<string,mixed> Empty when the post is not a Movie.
+     */
+    public static function movie_choice( $movie_id ) {
+        $movie_id = absint( $movie_id );
+        if ( ! $movie_id || 'movie' !== get_post_type( $movie_id ) ) {
+            return array();
+        }
+
+        $film   = Lunara_Debrief_Contract::movie_reference( $movie_id );
+        $status = function_exists( 'get_post_status' ) ? (string) get_post_status( $movie_id ) : '';
+        $title  = trim( html_entity_decode( strip_tags( (string) $film['title'] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+        if ( '' === $title ) {
+            /* translators: %d: Movie post ID. */
+            $title = sprintf( __( 'Untitled Film Dossier #%d', 'lunara-core' ), $movie_id );
+        }
+
+        $label = $title . ( '' !== (string) $film['year'] ? ' (' . $film['year'] . ')' : '' );
+        if ( 'publish' !== $status && '' !== $status ) {
+            $label .= ' - ' . ( 'draft' === $status ? __( 'Draft', 'lunara-core' ) : ucfirst( $status ) );
+        }
+
+        return array(
+            'id'            => $movie_id,
+            'title'         => $title,
+            'year'          => (string) $film['year'],
+            'imdb_title_id' => (string) $film['imdb_title_id'],
+            'status'        => $status,
+            'label'         => $label,
+        );
+    }
+
+    /**
+     * Search published and draft Film Dossiers by title or IMDb ID.
+     *
+     * @param mixed $term Search text.
+     * @return array<int,array<string,mixed>>
+     */
+    public static function search_movies( $term ) {
+        $term = is_scalar( $term ) ? trim( (string) $term ) : '';
+        $imdb = Lunara_Debrief_Contract::normalize_imdb_title_id( $term );
+        if ( '' === $imdb && strlen( $term ) < 2 ) {
+            return array();
+        }
+
+        $args = array(
+            'post_type'              => 'movie',
+            'post_status'            => array( 'publish', 'draft' ),
+            'posts_per_page'         => self::SEARCH_LIMIT,
+            'fields'                 => 'ids',
+            'no_found_rows'          => true,
+            'update_post_term_cache' => false,
+        );
+        if ( '' !== $imdb ) {
+            $args['meta_query'] = array(
+                'relation' => 'OR',
+                array(
+                    'key'   => 'imdb_title_id',
+                    'value' => $imdb,
+                ),
+                array(
+                    'key'   => '_lunara_entity_id',
+                    'value' => $imdb,
+                ),
+            );
+        } else {
+            $args['s'] = $term;
+        }
+
+        $ids    = get_posts( $args );
+        $movies = array();
+        foreach ( is_array( $ids ) ? $ids : array() as $movie_id ) {
+            $movie_id = is_object( $movie_id ) && isset( $movie_id->ID ) ? absint( $movie_id->ID ) : absint( $movie_id );
+            if ( ! $movie_id || ! current_user_can( 'read_post', $movie_id ) ) {
+                continue;
+            }
+            $choice = self::movie_choice( $movie_id );
+            if ( ! empty( $choice ) ) {
+                $movies[] = $choice;
+            }
+        }
+
+        return $movies;
+    }
+
+    /**
+     * Answer the picker's search request.
+     *
+     * Requires the search nonce and the right to edit the Review being
+     * edited. It only reads.
+     */
+    public static function ajax_movie_search() {
+        check_ajax_referer( self::SEARCH_ACTION, 'nonce' );
+
+        $review_id = isset( $_POST['review_id'] ) && is_scalar( $_POST['review_id'] ) ? absint( wp_unslash( $_POST['review_id'] ) ) : 0;
+        if ( ! $review_id || 'review' !== get_post_type( $review_id ) || ! current_user_can( 'edit_post', $review_id ) || ! self::is_available() ) {
+            wp_send_json_error( array( 'message' => __( 'You cannot search Film Dossiers for this Review.', 'lunara-core' ) ), 403 );
             return;
         }
 
-        $post_id = isset( $_POST['post_ID'] ) ? absint( wp_unslash( $_POST['post_ID'] ) ) : 0;
-        if ( ! $post_id || 'review' !== get_post_type( $post_id ) ) {
+        $term = isset( $_POST['term'] ) && is_scalar( $_POST['term'] ) ? sanitize_text_field( wp_unslash( $_POST['term'] ) ) : '';
+        wp_send_json_success( array( 'movies' => self::search_movies( $term ) ) );
+    }
+
+    /**
+     * Save the Studio fields.
+     *
+     * Returns at once when the Studio nonce is absent. A programmatic
+     * wp_update_post() fires save_post with no form, and must change nothing.
+     *
+     * The box prints a hidden copy of every control (Lunara_Form_Copy).
+     * Only a control the editor changed is cleaned and written. A control
+     * that comes back as its copy did is left exactly as it is stored,
+     * whatever is stored by then. A form without the copies is not complete
+     * and saves nothing.
+     *
+     * A native save cannot block the Review save. When the editor changed
+     * the Studio and Ready or Published fails validation, the Debrief is
+     * stored as Incomplete and the editor gets a notice that lists what is
+     * missing. When the editor changed nothing in the Studio, the stored
+     * status stays as it is and the notice is only a warning.
+     *
+     * @param int          $post_id Review ID.
+     * @param WP_Post|null $post    Saved Review.
+     */
+    public static function save( $post_id, $post = null ) {
+        if ( ! isset( $_POST[ self::NONCE_NAME ] ) || ! is_scalar( $_POST[ self::NONCE_NAME ] ) ) {
+            return;
+        }
+        if ( ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST[ self::NONCE_NAME ] ) ), self::NONCE_ACTION ) ) {
+            return;
+        }
+        if ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) {
             return;
         }
 
-        $acf    = wp_unslash( $_POST['acf'] );
-        $status = sanitize_key( $acf[ Lunara_Debrief_Contract::FIELD_STATUS_KEY ] ?? Lunara_Debrief_Contract::STATUS_INCOMPLETE );
-        $submitted_imdb = isset( $_POST['lunara_imdb_title_id'] )
-            ? Lunara_Debrief_Contract::normalize_imdb_title_id( wp_unslash( $_POST['lunara_imdb_title_id'] ) )
-            : '';
-        $source = Lunara_Debrief_Contract::public_movie_reference_by_imdb( $submitted_imdb, $post_id );
-        if ( ! $source['movie_id'] && '' !== $submitted_imdb ) {
-            $source['imdb_title_id'] = $submitted_imdb;
+        $post_id = absint( $post_id );
+        if ( ! $post_id
+            || ( function_exists( 'wp_is_post_revision' ) && wp_is_post_revision( $post_id ) )
+            || ( function_exists( 'wp_is_post_autosave' ) && wp_is_post_autosave( $post_id ) )
+        ) {
+            return;
+        }
+
+        // The form belongs to one Review. A save of any other Review in the
+        // same request, for example one made by code, must not take its values.
+        if ( ! isset( $_POST['post_ID'] ) || ! is_scalar( $_POST['post_ID'] ) || absint( wp_unslash( $_POST['post_ID'] ) ) !== $post_id ) {
+            return;
+        }
+
+        // Review Intake strips a pasted inline Debrief with its own
+        // wp_update_post(). That fires this hook a second time with the same
+        // form. The form was handled already, and its values are older than
+        // the fields the harvest has just filled.
+        if ( class_exists( 'Lunara_Review_Draft_Import_Admin', false ) && Lunara_Review_Draft_Import_Admin::is_harvesting() ) {
+            return;
+        }
+
+        $post_type = is_object( $post ) && isset( $post->post_type ) ? $post->post_type : get_post_type( $post_id );
+        if ( 'review' !== $post_type || ! current_user_can( 'edit_post', $post_id ) || ! self::is_available() ) {
+            return;
+        }
+        if ( ! isset( $_POST[ self::FIELD_NAME ] ) || ! is_array( $_POST[ self::FIELD_NAME ] ) ) {
+            return;
+        }
+
+        $copies = Lunara_Form_Copy::posted( self::COPY_NAME );
+        if ( null === $copies ) {
+            return;
+        }
+
+        $raw     = wp_unslash( $_POST[ self::FIELD_NAME ] );
+        $stored  = self::stored_values( $post_id );
+        $changed = self::changed_submission( $raw, $copies );
+
+        // A Review with no stored status shows Incomplete. Once the editor
+        // changes the Studio, the status they saw is stored with the rest.
+        if ( ! empty( $changed ) && '' === (string) $stored['debrief_status'] && ! isset( $changed['debrief_status'] ) ) {
+            $submitted = self::sanitize_submission( $raw );
+            if ( isset( $submitted['debrief_status'] ) ) {
+                $changed['debrief_status'] = $submitted['debrief_status'];
+            }
+        }
+
+        $source_imdb = isset( $_POST['lunara_imdb_title_id'] ) && is_scalar( $_POST['lunara_imdb_title_id'] )
+            ? sanitize_text_field( wp_unslash( $_POST['lunara_imdb_title_id'] ) )
+            : null;
+        $check    = self::validate_values( $post_id, array_merge( $stored, $changed ), $source_imdb );
+        $messages = array();
+        foreach ( $check['errors'] as $error ) {
+            $messages[] = $error['message'];
+        }
+
+        // Hold the status only when the editor changed the Studio in this
+        // save. An untouched Studio keeps its stored status.
+        $held = ! empty( $changed ) && ! empty( $messages );
+        if ( $held ) {
+            $changed['debrief_status'] = Lunara_Debrief_Contract::STATUS_INCOMPLETE;
+        }
+
+        foreach ( $changed as $name => $value ) {
+            if ( (string) $value === (string) $stored[ $name ] ) {
+                continue;
+            }
+            if ( ! Lunara_Debrief_Contract::write_field( $post_id, $name, $value ) ) {
+                $held       = true;
+                $messages[] = __( 'A Debrief field could not be saved. Update the Review again.', 'lunara-core' );
+            }
+        }
+
+        if ( empty( $messages ) ) {
+            delete_transient( self::notice_key( $post_id ) );
+            return;
+        }
+
+        set_transient(
+            self::notice_key( $post_id ),
+            array(
+                'requested' => $check['status'],
+                'held'      => $held,
+                'messages'  => array_values( array_unique( $messages ) ),
+            ),
+            300
+        );
+    }
+
+    /**
+     * The submitted Studio fields the editor changed, sanitized.
+     *
+     * A control that came back as its hidden copy did was not changed. It
+     * is not returned, so it is never cleaned and never written.
+     *
+     * @param mixed               $raw    Unslashed submission.
+     * @param array<string,mixed> $copies Unslashed hidden copies, from Lunara_Form_Copy::posted().
+     * @return array<string,mixed>
+     */
+    public static function changed_submission( $raw, $copies ) {
+        $changed = array();
+        if ( ! is_array( $raw ) ) {
+            return $changed;
+        }
+
+        foreach ( self::sanitize_submission( $raw ) as $name => $value ) {
+            if ( ! Lunara_Form_Copy::is_untouched( $raw, $copies, $name ) ) {
+                $changed[ $name ] = $value;
+            }
+        }
+
+        return $changed;
+    }
+
+    /**
+     * Sanitize the submitted Studio fields. Only submitted fields return.
+     *
+     * A film value must be the ID of a Movie post, or it becomes none.
+     *
+     * @param mixed $raw Unslashed submission.
+     * @return array<string,mixed>
+     */
+    public static function sanitize_submission( $raw ) {
+        $values = array();
+        if ( ! is_array( $raw ) ) {
+            return $values;
+        }
+
+        foreach ( Lunara_Debrief_Contract::storage_fields() as $name => $definition ) {
+            if ( ! array_key_exists( $name, $raw ) || ! is_scalar( $raw[ $name ] ) ) {
+                continue;
+            }
+
+            $value = Lunara_Entity_Meta::sanitize_value( $raw[ $name ], $definition );
+            if ( 'id' === $definition['type'] ) {
+                $value = absint( $value );
+                if ( $value && 'movie' !== get_post_type( $value ) ) {
+                    $value = 0;
+                }
+            }
+            $values[ $name ] = $value;
+        }
+
+        return $values;
+    }
+
+    /**
+     * Check Studio values against the Debrief contract.
+     *
+     * Incomplete work has no errors. Ready and Published need exactly three
+     * public companion films, each with a reason, and a public reviewed film.
+     *
+     * @param int                 $review_id   Review ID.
+     * @param array<string,mixed> $values      Studio values by field name.
+     * @param string|null         $source_imdb Submitted Review IMDb ID. Null reads the saved one.
+     * @return array<string,mixed> status, errors (field, key, message), validation.
+     */
+    public static function validate_values( $review_id, $values, $source_imdb = null ) {
+        $review_id = absint( $review_id );
+        $values    = is_array( $values ) ? $values : array();
+        $status    = sanitize_key( (string) ( $values['debrief_status'] ?? Lunara_Debrief_Contract::STATUS_INCOMPLETE ) );
+        if ( '' === $status ) {
+            $status = Lunara_Debrief_Contract::STATUS_INCOMPLETE;
+        }
+
+        if ( null === $source_imdb ) {
+            $source_imdb = Lunara_Review_Metadata::read( $review_id, '_lunara_imdb_title_id' );
+        }
+        $source_imdb = Lunara_Debrief_Contract::normalize_imdb_title_id( $source_imdb );
+        $source      = Lunara_Debrief_Contract::public_movie_reference_by_imdb( $source_imdb, $review_id );
+        if ( ! $source['movie_id'] && '' !== $source_imdb ) {
+            $source['imdb_title_id'] = $source_imdb;
         }
 
         $pairings = array();
         foreach ( Lunara_Debrief_Contract::roles() as $role => $definition ) {
-            $movie_id = absint( $acf[ $definition['movie_field_key'] ] ?? 0 );
+            $movie_id = absint( $values[ $definition['movie_field'] ] ?? 0 );
             $film     = $movie_id ? Lunara_Debrief_Contract::movie_reference( $movie_id ) : array();
             if ( $movie_id && empty( $film['movie_id'] ) ) {
                 $film = array( 'movie_id' => $movie_id );
@@ -130,33 +614,94 @@ final class Lunara_Debrief_Studio {
             $pairings[] = array(
                 'role'             => $role,
                 'film'             => $film,
-                'editorial_reason' => sanitize_textarea_field( $acf[ $definition['reason_field_key'] ] ?? '' ),
+                'editorial_reason' => sanitize_textarea_field( (string) ( $values[ $definition['reason_field'] ] ?? '' ) ),
             );
         }
 
         $result = Lunara_Debrief_Contract::validate(
             array(
                 'status'        => $status,
-                'review_id'     => $post_id,
+                'review_id'     => $review_id,
                 'reviewed_film' => $source,
                 'pairings'      => $pairings,
             )
         );
 
+        $names  = array();
+        foreach ( Lunara_Debrief_Contract::storage_fields() as $name => $definition ) {
+            $names[ $definition['key'] ] = $name;
+        }
+
+        $errors = array();
         foreach ( $result['errors'] as $issue ) {
             $field_key = self::field_key_for_issue( $issue );
-            $selector  = '' !== $field_key ? 'acf[' . $field_key . ']' : '';
-            acf_add_validation_error( $selector, $issue['message'] );
+            $errors[]  = array(
+                'field'   => isset( $names[ $field_key ] ) ? $names[ $field_key ] : '',
+                'key'     => $field_key,
+                'code'    => (string) ( $issue['code'] ?? '' ),
+                'message' => (string) ( $issue['message'] ?? '' ),
+            );
         }
+
+        return array(
+            'status'     => $status,
+            'errors'     => $errors,
+            'validation' => $result,
+        );
     }
 
     /**
-     * Render the source-film summary on the Studio overview tab.
+     * Tell the editor what is missing from a Ready or Published Debrief.
      *
-     * @param array<string,mixed> $field ACF field definition.
+     * The notice says whether the status was held as Incomplete or left as
+     * it was.
      */
-    public static function render_source_summary( $field ) {
-        $review_id = self::current_review_id();
+    public static function render_held_notice() {
+        if ( ! function_exists( 'get_current_screen' ) ) {
+            return;
+        }
+        $screen = get_current_screen();
+        if ( ! $screen || 'review' !== $screen->post_type || 'post' !== ( $screen->base ?? '' ) ) {
+            return;
+        }
+
+        $review_id = isset( $_GET['post'] ) && is_scalar( $_GET['post'] ) ? absint( wp_unslash( $_GET['post'] ) ) : 0;
+        if ( ! $review_id || ! current_user_can( 'edit_post', $review_id ) ) {
+            return;
+        }
+
+        $notice = get_transient( self::notice_key( $review_id ) );
+        if ( ! is_array( $notice ) || empty( $notice['messages'] ) || ! is_array( $notice['messages'] ) ) {
+            return;
+        }
+        delete_transient( self::notice_key( $review_id ) );
+
+        echo '<div class="notice notice-warning is-dismissible lunara-debrief-held-notice">';
+        if ( ! isset( $notice['held'] ) || $notice['held'] ) {
+            echo '<p><strong>' . esc_html__( 'The Debrief was saved as Incomplete.', 'lunara-core' ) . '</strong> ';
+            echo esc_html__( 'The Review itself was saved. Fix these in Debrief Studio, then choose the status again.', 'lunara-core' ) . '</p>';
+        } else {
+            echo '<p><strong>' . esc_html__( 'The Debrief needs attention.', 'lunara-core' ) . '</strong> ';
+            echo esc_html__( 'The Review was saved and the Debrief status was not changed. Fix these in Debrief Studio:', 'lunara-core' ) . '</p>';
+        }
+        echo '<ul class="ul-disc">';
+        foreach ( $notice['messages'] as $message ) {
+            if ( is_scalar( $message ) && '' !== trim( (string) $message ) ) {
+                echo '<li>' . esc_html( (string) $message ) . '</li>';
+            }
+        }
+        echo '</ul>';
+        echo '</div>';
+    }
+
+    /**
+     * Render the source-film summary in the Studio overview.
+     *
+     * @param int $review_id Review ID. 0 reads the current editor request.
+     */
+    public static function render_source_summary( $review_id = 0 ) {
+        $review_id = is_scalar( $review_id ) ? absint( $review_id ) : 0;
+        $review_id = $review_id ? $review_id : self::current_review_id();
         if ( ! $review_id ) {
             echo '<div class="lunara-debrief-source is-pending">';
             echo '<strong>' . esc_html__( 'Source film pending', 'lunara-core' ) . '</strong>';
@@ -195,10 +740,11 @@ final class Lunara_Debrief_Studio {
     /**
      * Render the saved Debrief preview and readiness report.
      *
-     * @param array<string,mixed> $field ACF field definition.
+     * @param int $review_id Review ID. 0 reads the current editor request.
      */
-    public static function render_preview( $field ) {
-        $review_id = self::current_review_id();
+    public static function render_preview( $review_id = 0 ) {
+        $review_id = is_scalar( $review_id ) ? absint( $review_id ) : 0;
+        $review_id = $review_id ? $review_id : self::current_review_id();
         if ( ! $review_id ) {
             echo '<p class="description">' . esc_html__( 'Save the Review once to activate the Debrief preview.', 'lunara-core' ) . '</p>';
             return;
@@ -454,15 +1000,15 @@ final class Lunara_Debrief_Studio {
         foreach ( Lunara_Debrief_Contract::roles() as $definition ) {
             $legacy_value = '';
             foreach ( $definition['legacy_meta_keys'] as $meta_key ) {
-                $legacy_value = trim( (string) get_post_meta( $review_id, $meta_key, true ) );
+                $legacy_value = trim( Lunara_Review_Metadata::read( $review_id, $meta_key ) );
                 if ( '' !== $legacy_value ) {
                     break;
                 }
             }
 
             if ( '' !== $legacy_value && (
-                ! absint( get_post_meta( $review_id, $definition['movie_field'], true ) )
-                || '' === trim( (string) get_post_meta( $review_id, $definition['reason_field'], true ) )
+                ! Lunara_Debrief_Contract::read_field( $review_id, $definition['movie_field'] )
+                || '' === trim( (string) Lunara_Debrief_Contract::read_field( $review_id, $definition['reason_field'] ) )
             ) ) {
                 return true;
             }
@@ -472,7 +1018,33 @@ final class Lunara_Debrief_Studio {
     }
 
     /**
-     * Map a validation issue to the most useful ACF field.
+     * The eight stored Studio values of one Review.
+     *
+     * @param int $review_id Review ID.
+     * @return array<string,mixed>
+     */
+    private static function stored_values( $review_id ) {
+        $values = array();
+        foreach ( array_keys( Lunara_Debrief_Contract::storage_fields() ) as $name ) {
+            $values[ $name ] = $review_id ? Lunara_Debrief_Contract::read_field( $review_id, $name ) : '';
+        }
+
+        return $values;
+    }
+
+    /**
+     * Name of the short-lived notice for one Review and the current user.
+     *
+     * @param int $review_id Review ID.
+     * @return string
+     */
+    private static function notice_key( $review_id ) {
+        $user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+        return 'lunara_debrief_held_' . absint( $review_id ) . '_' . $user_id;
+    }
+
+    /**
+     * Map a validation issue to the field key an editor should fix.
      *
      * @param array<string,string> $issue Validation issue.
      * @return string
@@ -497,15 +1069,15 @@ final class Lunara_Debrief_Studio {
     }
 
     /**
-     * Current Review ID across ACF render and validation contexts.
+     * Current Review ID in the editor request.
      *
      * @return int
      */
     private static function current_review_id() {
-        if ( isset( $_POST['post_ID'] ) ) {
+        if ( isset( $_POST['post_ID'] ) && is_scalar( $_POST['post_ID'] ) ) {
             return absint( wp_unslash( $_POST['post_ID'] ) );
         }
-        if ( isset( $_GET['post'] ) ) {
+        if ( isset( $_GET['post'] ) && is_scalar( $_GET['post'] ) ) {
             return absint( wp_unslash( $_GET['post'] ) );
         }
 

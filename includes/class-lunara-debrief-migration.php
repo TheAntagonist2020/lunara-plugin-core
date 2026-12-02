@@ -9,6 +9,8 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+require_once __DIR__ . '/class-lunara-review-metadata.php';
+
 /**
  * Build deterministic, read-only Debrief migration reports.
  */
@@ -290,7 +292,7 @@ final class Lunara_Debrief_Migration {
         foreach ( $roles as $role => $definition ) {
             $legacy = array();
             foreach ( $definition['legacy_meta_keys'] as $legacy_key ) {
-                $legacy[ $legacy_key ] = trim( (string) get_post_meta( $review_id, $legacy_key, true ) );
+                $legacy[ $legacy_key ] = trim( Lunara_Review_Metadata::read( $review_id, $legacy_key ) );
             }
             $relation_id = absint( get_post_meta( $review_id, $definition['movie_field'], true ) );
             $reason      = trim( (string) get_post_meta( $review_id, $definition['reason_field'], true ) );
@@ -314,7 +316,7 @@ final class Lunara_Debrief_Migration {
         $enforce       = $has_debrief_data;
         $issue_codes   = array();
         $planned_writes = array();
-        $source_raw    = trim( (string) get_post_meta( $review_id, '_lunara_imdb_title_id', true ) );
+        $source_raw    = trim( Lunara_Review_Metadata::read( $review_id, '_lunara_imdb_title_id' ) );
         $source        = self::resolve_raw_imdb( $source_raw, 'source', $enforce );
 
         if ( $enforce ) {
@@ -1003,10 +1005,10 @@ final class Lunara_Debrief_Migration {
     }
 
     /**
-     * Create a planned ACF write descriptor without performing it.
+     * Describe a planned field write without performing it.
      *
      * @param string $field_name Field name.
-     * @param string $field_key ACF field key.
+     * @param string $field_key Historical field key, kept as data.
      * @param mixed  $before Existing value.
      * @param mixed  $after Proposed value.
      * @param string $source Legacy source key.
@@ -1014,7 +1016,7 @@ final class Lunara_Debrief_Migration {
      */
     private static function planned_write( $field_name, $field_key, $before, $after, $source ) {
         return array(
-            'operation'  => 'update_field',
+            'operation'  => 'write_field',
             'field_name' => $field_name,
             'field_key'  => $field_key,
             'before'     => $before,

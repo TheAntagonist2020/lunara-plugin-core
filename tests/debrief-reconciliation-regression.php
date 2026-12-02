@@ -84,7 +84,7 @@ foreach ( $roles as $role ) {
 }
 
 $auto_write = array(
-    'operation'  => 'update_field',
+    'operation'  => 'write_field',
     'field_name' => 'theme_echo_movie',
     'field_key'  => 'field_lunara_review_theme_echo_movie',
     'before'     => 0,

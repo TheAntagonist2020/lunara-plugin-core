@@ -26,7 +26,7 @@ const markup = '<!doctype html><html><body><form id="post">' +
     '<input id="title" name="post_title" value="Saved review">' +
     '<textarea id="content" name="content"></textarea>' +
     '<textarea id="excerpt" name="excerpt">Saved excerpt.</textarea>' +
-    '<div class="acf-field"><textarea id="acf-note" name="acf[field_note]">Saved pairing argument.</textarea></div>' +
+    '<div class="lunara-debrief-field" data-key="field_lunara_review_theme_echo_note"><textarea id="debrief-note" name="lunara_debrief_studio[theme_echo_note]">Saved pairing argument.</textarea></div>' +
     '<section data-lunara-review-import data-review-id="10">' +
     '<input type="file" data-lunara-review-import-file>' +
     '<textarea data-lunara-review-import-html>&lt;p&gt;Independent import source.&lt;/p&gt;</textarea>' +
@@ -254,7 +254,7 @@ const selectors = {
         for (const [label, selector, value] of [
             ['title', '#title', 'Unsaved title'],
             ['excerpt', '#excerpt', 'Unsaved excerpt.'],
-            ['ACF pairing argument', '#acf-note', 'Unsaved pairing argument.'],
+            ['Debrief pairing argument', '#debrief-note', 'Unsaved pairing argument.'],
             ['body wording', '#content', formatting.roundtrip + '\nAn unsaved sentence.'],
             ['body formatting', '#content', formatting.roundtrip.replace('<em>', '<strong>').replace('</em>', '</strong>')],
             ['body attribute', '#content', formatting.roundtrip.replace('<h2>', '<h2 class="unsaved">')],
@@ -336,7 +336,7 @@ const selectors = {
                     window.fixture.store({ dirty: true, saving: true, autosaving: kind === 'autosave' });
                     if (kind.includes('in-flight edit')) window.fixture.field('#excerpt', 'Edit while save is in flight.', kind.startsWith('programmatic') ? null : 'input');
                     window.fixture.store({ dirty: false, saving: false, autosaving: false, succeeded: kind !== 'failed' });
-                    if (kind.includes('queued post-save edit')) window.fixture.field('#acf-note', 'Edit before queued baseline refresh.', kind.startsWith('programmatic') ? null : 'input');
+                    if (kind.includes('queued post-save edit')) window.fixture.field('#debrief-note', 'Edit before queued baseline refresh.', kind.startsWith('programmatic') ? null : 'input');
                 }, scenario);
                 await page.clock.runFor(1);
                 await expectBlocked(page);
@@ -350,13 +350,13 @@ const selectors = {
                 window.fixture.store({ dirty: false, saving: false, succeeded: true });
                 // The first save's zero-delay baseline callback has not run.
                 // A later save must not overwrite the callback's evidence.
-                window.fixture.field('#acf-note', 'New pairing argument not saved by either request.');
+                window.fixture.field('#debrief-note', 'New pairing argument not saved by either request.');
                 window.fixture.store({ dirty: true, saving: true, succeeded: false });
                 window.fixture.store({ dirty: false, saving: false, succeeded: false });
             });
             await page.clock.runFor(1);
             await expectBlocked(page);
-            equal(await page.evaluate(() => window.fixture.root._lunaraEditorState.find(entry => entry.field.id === 'acf-note').value), 'Saved pairing argument.', 'The older callback must not baseline fields from a failed newer save');
+            equal(await page.evaluate(() => window.fixture.root._lunaraEditorState.find(entry => entry.field.id === 'debrief-note').value), 'Saved pairing argument.', 'The older callback must not baseline fields from a failed newer save');
         });
 
         await run('Gutenberg dirty flag wins even when form fields are unchanged', { gutenberg: true }, async ({ page }) => {
