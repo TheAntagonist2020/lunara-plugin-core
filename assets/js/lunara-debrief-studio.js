@@ -171,22 +171,32 @@
         select.focus();
     }
 
+    function closest(event, selector) {
+        var target = event.target;
+        return target && typeof target.closest === 'function' ? target.closest(selector) : null;
+    }
+
+    // Capture phase: typing in the search box is not an edit of the Review.
+    // The event stops here, so the Review Intake guard does not ask the
+    // editor to save first. Choosing a film changes the select, and that
+    // change is a real edit.
     document.addEventListener('input', function (event) {
-        var input = event.target.closest('[data-lunara-debrief-movie-search]');
+        var input = closest(event, '[data-lunara-debrief-movie-search]');
         var field = input ? input.closest('[data-lunara-debrief-film-field]') : null;
         if (!field) {
             return;
         }
 
+        event.stopPropagation();
         window.clearTimeout(field._lunaraSearchTimer);
         field._lunaraSearchTimer = window.setTimeout(function () {
             search(field);
         }, DELAY);
-    });
+    }, true);
 
     document.addEventListener('keydown', function (event) {
-        var input = event.target.closest('[data-lunara-debrief-movie-search]');
-        var field = event.target.closest('[data-lunara-debrief-film-field]');
+        var input = closest(event, '[data-lunara-debrief-movie-search]');
+        var field = closest(event, '[data-lunara-debrief-film-field]');
         var results = part(field, 'results');
         if (!field) {
             return;
@@ -212,7 +222,7 @@
     });
 
     document.addEventListener('click', function (event) {
-        var choice = event.target.closest('[data-lunara-debrief-movie-choice]');
+        var choice = closest(event, '[data-lunara-debrief-movie-choice]');
         var field = choice ? choice.closest('[data-lunara-debrief-film-field]') : null;
         if (!field) {
             return;
