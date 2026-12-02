@@ -23,8 +23,11 @@ in the database. Nothing is migrated and nothing is renamed.
   `access_type` and `url`, from the stored row shape (a count plus
   `where_to_watch_{i}_{sub}`) or from a plain array. `set_rows()` writes the
   row shape. Relationship IDs are stored as strings, the shape the theme's
-  filmography query matches. A URL field must start with `https://` or
-  `http://`.
+  filmography query matches. A new URL must start with `https://` or
+  `http://`. `get_rows()` returns each cell as it is stored, so the caller
+  escapes it: `esc_html()` for text and `esc_url()` for a link. A stored link
+  with no scheme (`//host/path` or `www.host/path`) is returned, not dropped.
+  Only a link with another scheme, such as `javascript:`, reads as empty.
 - **Film Dossier, Talent Profile and Ledger Entry boxes.**
   `Lunara_Entity_Admin` adds one native box to each of the three edit screens.
   Directors and cast are ticked lists with a search box. The backdrop is a
@@ -56,10 +59,26 @@ in the database. Nothing is migrated and nothing is renamed.
   blanked.
 - A field is written only when its value changed. Most entity data is written
   by the Oscars Ledger graph builder, and an untouched save leaves it alone.
+- A field that comes back exactly as the box showed it was not edited. It is
+  not cleaned, not checked and not written. So an older value that today's
+  rules would refuse stays as it is, and it raises no warning. This holds for
+  the entity boxes, the Essay Builder and Debrief Studio.
+- In the Where to Watch table and in the Essay Builder, a value that is
+  already stored keeps its stored text when another row or module is edited.
+  Only a new or changed value is cleaned.
 - An empty row table, or an empty essay, deletes the rows it owned and
   nothing else.
-- A value that cannot be understood (a date, a URL, an IMDb ID, an image) is
-  refused. The old value stays and a notice names the field.
+- A changed value that cannot be understood (a date, a URL, an IMDb ID, an
+  image, a link in the table, a video address in an essay) is refused. The
+  old value stays, or the new cell stays empty, and a notice names the field.
+- A write that does not read back is reported in a notice. This includes the
+  Essay Builder.
+- Review Intake removes a pasted inline Debrief with a second save of the same
+  Review. The Review form handlers skip that second save, so they do not
+  write the older form values over the fields the harvest just filled.
+- In the Review Controls box, an empty input over a field that already reads
+  as empty is not written. It is not recorded as a deliberate clear, so Review
+  Intake can still fill it. Emptying a field that holds a value is a clear.
 - Every box works with no script. The script adds the search, the Media
   Library button, and the add, move and remove buttons.
 - The field script and stylesheet load only on the edit screens that use
@@ -141,10 +160,17 @@ for each fixed role. No field plugin is needed. Incomplete work saves
 normally. `ready` and `published` need all three films, all three reasons,
 unique companions, and a reviewed film that does not pair with itself.
 
-A native save cannot stop the Review save. If `ready` or `published` fails
-those checks, the other fields are saved, the Debrief is stored as
-`incomplete`, and a notice on the editor lists what is missing. The saved
+A native save cannot stop the Review save. If the editor changed the Studio
+and `ready` or `published` fails those checks, the changed fields are saved,
+the Debrief is stored as `incomplete`, and a notice on the editor lists what
+is missing. If the editor changed nothing in the Studio, nothing is written
+and the stored status stays. A Published Debrief whose companion film stopped
+being public then gets a warning notice only. The theme checks the Debrief
+again when it prints it, so it shows again once the film is public. The saved
 preview and source-film summary use local WordPress data only.
+
+The Studio saves only the Review its form belongs to. A field that comes back
+as the box showed it is left exactly as stored.
 
 The film search is an `admin-ajax.php` action. It needs the Studio search
 nonce and the right to edit the Review, and it only reads. The private Movie
@@ -424,6 +450,10 @@ data must already exist; the service never fetches or caches it.
   writer and box.
 - Run `php tests/relationship-read-regression.php` and
   `php tests/review-metadata-regression.php` for the read-time repairs.
+- Run `php tests/review-form-harvest-regression.php` for one whole Review
+  editor save. It loads the plugin, posts the real form and runs every
+  `save_post_review` handler in order, including the second save the inline
+  Debrief harvest makes.
 - Run any of the tests above with `LUNARA_FIELD_PLUGIN=absent` to prove it
   with no field-plugin function defined at all.
 - Run `php tests/review-library-identity-regression.php`.

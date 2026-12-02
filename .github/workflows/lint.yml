@@ -121,6 +121,7 @@ jobs:
           set -e
           php tests/review-draft-parser-regression.php
           php tests/review-draft-import-admin-regression.php
+          php tests/review-form-harvest-regression.php
           php tests/review-workspace-regression.php
 
       - name: Review identity, artwork, and Site Studio contracts
@@ -148,6 +149,7 @@ jobs:
           LUNARA_FIELD_PLUGIN=absent php tests/debrief-studio-regression.php
           LUNARA_FIELD_PLUGIN=absent php tests/movie-import-admin-regression.php
           LUNARA_FIELD_PLUGIN=absent php tests/review-draft-import-admin-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/review-form-harvest-regression.php
           LUNARA_FIELD_PLUGIN=absent php tests/graph-growth-identity-regression.php
           LUNARA_FIELD_PLUGIN=absent php tests/review-image-studio-regression.php
           LUNARA_FIELD_PLUGIN=absent php tests/review-library-identity-regression.php

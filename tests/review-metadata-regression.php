@@ -84,6 +84,15 @@ storage_assert( true === Lunara_Review_Metadata::write( 7, '_lunara_where', arra
 storage_assert( 'Rent | https://example.test/rent' === $storage[7]['_lunara_where'], 'The old link shape is converted before it is stored.' );
 storage_assert( true === Lunara_Review_Metadata::write( 7, '_lunara_review_hero_banner', 101 ), 'The writer accepts a verified image attachment.' );
 storage_assert( 'https://example.test/selected-art.jpg' === $storage[7]['_lunara_review_hero_banner'], 'An image attachment is stored as its URL.' );
+// A web address with a non-ASCII character, such as an accented file name.
+$accented = 'https://example.test/uploads/2026/11/amélie-still.jpg';
+storage_assert( true === Lunara_Review_Metadata::write( 7, '_lunara_review_context_shot', $accented ) && $accented === $storage[7]['_lunara_review_context_shot'], 'An image URL with an accented file name is stored with its own bytes.' );
+storage_assert( $accented === Lunara_Review_Metadata::read( 7, '_lunara_review_context_shot' ), 'A stored image URL with an accented file name reads back, not as empty.' );
+storage_assert( ! Lunara_Review_Metadata::is_empty( 7, '_lunara_review_context_shot' ), 'Such a URL is a real value, not an import vacancy.' );
+storage_assert( true === Lunara_Review_Metadata::write( 7, '_lunara_where', array( 'title' => 'Cinéma', 'url' => 'https://example.test/séances' ) ) && 'Cinéma | https://example.test/séances' === $storage[7]['_lunara_where'], 'The old link shape accepts an accented address too.' );
+storage_assert( false === Lunara_Review_Metadata::write( 7, '_lunara_review_context_shot', 'https://exa mple.test/a b.jpg' ), 'An address that is still not valid is refused.' );
+storage_assert( true === Lunara_Review_Metadata::write( 7, '_lunara_where', array( 'title' => 'Rent', 'url' => 'https://example.test/rent' ) ), 'The link field is set back for the checks below.' );
+unset( $storage[7]['_lunara_review_context_shot'], $storage[7]['__lunara_review_context_shot'] );
 $before = $storage;
 storage_assert( false === Lunara_Review_Metadata::write( 7, '_lunara_where', array( 'nested' => array( 'bad' ) ) ) && $before === $storage, 'A malformed link value is rejected without replacing a valid saved value.' );
 storage_assert( false === Lunara_Review_Metadata::write( 7, '_lunara_review_hero_banner', 999 ) && $before === $storage, 'A missing or non-image attachment does not erase selected artwork.' );

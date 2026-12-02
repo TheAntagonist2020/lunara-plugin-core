@@ -262,6 +262,27 @@ lunara_image_studio_assert_same( 'https://lunarafilm.test/uploads/custom-card.jp
 lunara_image_studio_assert_same( '', get_post_meta( 14, '__lunara_review_card_image' ), 'The Card mirror gets no reference marker.' );
 lunara_image_studio_assert_same( 'https://lunarafilm.test/uploads/custom-card.jpg', Lunara_Review_Image_Studio::resolve_slot( 14, 'hero_banner' )['url'], 'The saved custom hero resolves.' );
 
+// An upload can have an accented file name. Its address is stored as it is,
+// and it is read back, so the mirror never goes empty behind a real picture.
+$GLOBALS['lunara_image_studio_test']['urls'][205] = 'https://lunarafilm.test/uploads/2026/11/amélie-still.jpg';
+lunara_image_studio_submit(
+	14,
+	array(
+		'lunara_review_image_mode' => array( 'hero_banner' => 'custom' ),
+		'lunara_review_image_id'   => array( 'hero_banner' => '205' ),
+	)
+);
+lunara_image_studio_assert_same( 'https://lunarafilm.test/uploads/2026/11/amélie-still.jpg', get_post_meta( 14, '_lunara_review_hero_banner' ), 'A custom hero with an accented file name stores its mirror URL.' );
+lunara_image_studio_assert_same( 'https://lunarafilm.test/uploads/2026/11/amélie-still.jpg', Lunara_Review_Metadata::read( 14, '_lunara_review_hero_banner' ), 'A stored mirror URL with an accented file name reads back.' );
+lunara_image_studio_assert_same( 205, Lunara_Review_Image_Studio::resolve_slot( 14, 'hero_banner' )['attachment_id'], 'That custom hero resolves to its attachment.' );
+lunara_image_studio_submit(
+	14,
+	array(
+		'lunara_review_image_mode' => array( 'hero_banner' => 'custom' ),
+		'lunara_review_image_id'   => array( 'hero_banner' => '204' ),
+	)
+);
+
 // A clear is recorded as a clear: an empty value with its marker, so an
 // importer does not refill the slot.
 lunara_image_studio_submit(
