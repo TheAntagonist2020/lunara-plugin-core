@@ -263,6 +263,11 @@ final class Lunara_Debrief_Studio {
         echo '<option value="">' . esc_html__( 'No film selected', 'lunara-core' ) . '</option>';
         if ( ! empty( $choice ) ) {
             echo '<option value="' . esc_attr( $choice['id'] ) . '" selected>' . esc_html( $choice['label'] ) . '</option>';
+        } elseif ( $movie_id ) {
+            // Keep a stored link the box cannot name, so an untouched save
+            // does not drop it unseen. The readiness check reports it.
+            /* translators: %d: post ID. */
+            echo '<option value="' . esc_attr( $movie_id ) . '" selected>' . esc_html( sprintf( __( 'Missing Film Dossier #%d', 'lunara-core' ), $movie_id ) ) . '</option>';
         }
         echo '</select>';
 

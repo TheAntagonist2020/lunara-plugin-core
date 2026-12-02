@@ -662,6 +662,33 @@ lunara_studio_assert_same( true, get_transient( 'lunara_debrief_held_99_7' )['he
 delete_transient( 'lunara_debrief_held_99_7' );
 $GLOBALS['lunara_studio_test']['posts'][12]['post_status'] = 'publish';
 
+// A companion Film Dossier was deleted after the Debrief was published. The
+// picker still shows the stored link, so an untouched save posts it back
+// and does not drop it unseen. The editor is warned.
+$GLOBALS['lunara_studio_test']['meta'][99] = array(
+    '_lunara_imdb_title_id' => 'tt0000010',
+    '_lunara_year'          => '2024',
+    'debrief_status'        => 'published',
+    'theme_echo_movie'      => '11',
+    'theme_echo_note'       => 'Theme reason.',
+    'counter_program_movie' => '12',
+    'counter_program_note'  => 'Counter reason.',
+    'career_context_movie'  => '4040',
+    'career_context_note'   => 'Career reason.',
+);
+$gone_form = $browser_form();
+lunara_studio_assert_same( '4040', $gone_form['career_context_movie'], 'A stored film link the box cannot name is still the selected option.' );
+$stored_before = serialize( $GLOBALS['lunara_studio_test']['meta'] );
+lunara_studio_submit( $gone_form );
+lunara_studio_assert_same( $stored_before, serialize( $GLOBALS['lunara_studio_test']['meta'] ), 'An untouched save must not clear a link to a deleted film or demote the Debrief.' );
+lunara_studio_assert_same( false, get_transient( 'lunara_debrief_held_99_7' )['held'] ?? null, 'The editor is warned about the missing film, and the status is not held.' );
+// The editor picks another film for that role. The dangling link goes.
+$gone_form['career_context_movie'] = '13';
+lunara_studio_submit( $gone_form );
+lunara_studio_assert_same( '13', get_post_meta( 99, 'career_context_movie' ), 'Choosing another film replaces the dangling link.' );
+lunara_studio_assert_same( 'published', get_post_meta( 99, 'debrief_status' ), 'The repaired Debrief stays Published.' );
+lunara_studio_assert_same( false, get_transient( 'lunara_debrief_held_99_7' ), 'The repaired Debrief clears the warning.' );
+
 // The form belongs to one Review. When code saves another Review in the
 // same request, that Review must not take the form's values.
 $GLOBALS['lunara_studio_test']['meta'][98] = array( 'theme_echo_movie' => '13', 'theme_echo_note' => 'Review 98 reason.' );
