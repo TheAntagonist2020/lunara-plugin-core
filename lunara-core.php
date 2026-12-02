@@ -21,7 +21,6 @@ define( 'LUNARA_CORE_DIR', plugin_dir_path( __FILE__ ) );
 define( 'LUNARA_CORE_URL', plugin_dir_url( __FILE__ ) );
 
 require_once LUNARA_CORE_DIR . 'includes/class-lunara-review-metadata.php';
-Lunara_Review_Metadata::init();
 // Native storage for Film Dossier, Talent, Ledger Entry and Debrief Studio
 // fields. It registers the existing meta keys; it migrates nothing.
 require_once LUNARA_CORE_DIR . 'includes/class-lunara-entity-meta.php';
@@ -83,11 +82,15 @@ final class Lunara_Core {
             Lunara_Review_Admin::init();
             require_once LUNARA_CORE_DIR . 'includes/class-lunara-review-workspace.php';
             Lunara_Review_Workspace::init();
+            // Native editor boxes for Film Dossier, Talent Profile and
+            // Ledger Entry fields.
+            require_once LUNARA_CORE_DIR . 'includes/class-lunara-entity-admin.php';
+            Lunara_Entity_Admin::init();
         }
 
         // Entity graph (Design Spec 2.0 §4): movie / person / ledger_entry
-        // content models + ACF schema. Phase 1 registers models only — no
-        // front-end output until the graph is populated.
+        // content models. Their fields are plain post meta, registered by
+        // Lunara_Entity_Meta.
         require_once LUNARA_CORE_DIR . 'includes/class-lunara-entities.php';
         Lunara_Entities::init();
 
@@ -108,9 +111,9 @@ final class Lunara_Core {
         require_once LUNARA_CORE_DIR . 'includes/class-lunara-debrief-studio.php';
         Lunara_Debrief_Studio::init();
 
-        // Modular Essay Builder (Design Spec 2.0 §12): flexible-content
-        // module palette on journal entries and posts. Theme-side renderer
-        // lives in the child theme (inc/essay-builder.php).
+        // Modular Essay Builder (Design Spec 2.0 §12): the native reader,
+        // writer and editor box for essay modules on journal entries, posts
+        // and reviews. The theme prints them (inc/essay-builder.php).
         require_once LUNARA_CORE_DIR . 'includes/class-lunara-essays.php';
         Lunara_Essays::init();
 

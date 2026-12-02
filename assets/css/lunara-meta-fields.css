@@ -1,0 +1,208 @@
+/* Native field boxes: Film Dossier, Talent Profile, Ledger Entry and the
+   Essay Builder. Private admin UI. Loaded only on those edit screens. */
+.lunara-meta-fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    padding: 4px 0;
+}
+
+.lunara-meta-field {
+    min-width: 0;
+}
+
+/* WordPress gives .button a display value, which would show a hidden one.
+   The script reveals these controls; without it they stay out of the way. */
+.lunara-meta-fields [hidden] {
+    display: none !important;
+}
+
+.lunara-meta-label {
+    display: block;
+    margin: 0 0 4px;
+    color: #1d2327;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.lunara-meta-search-label {
+    margin-top: 10px;
+}
+
+.lunara-meta-field .description {
+    margin: 4px 0 0;
+}
+
+.lunara-meta-choices {
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.lunara-meta-choices label,
+.lunara-meta-check {
+    display: block;
+    margin: 0 0 4px;
+}
+
+/* Picked posts and search results. */
+.lunara-meta-picked,
+.lunara-meta-results {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.lunara-meta-picked li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    margin: 0;
+    padding: 6px 8px;
+    border: 1px solid #dcdcde;
+    border-bottom-width: 0;
+    background: #fff;
+}
+
+.lunara-meta-picked li:last-child {
+    border-bottom-width: 1px;
+}
+
+.lunara-meta-picked label {
+    flex: 1 1 240px;
+}
+
+.lunara-meta-results {
+    max-width: 480px;
+    margin-top: 4px;
+    border: 1px solid #8c8f94;
+    background: #fff;
+}
+
+.lunara-meta-results li {
+    margin: 0;
+}
+
+.lunara-meta-result {
+    display: block;
+    width: 100%;
+    min-height: 36px;
+    padding: 6px 10px;
+    border: 0;
+    border-bottom: 1px solid #dcdcde;
+    background: transparent;
+    color: #1d2327;
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.lunara-meta-results li:last-child .lunara-meta-result {
+    border-bottom: 0;
+}
+
+.lunara-meta-result:hover,
+.lunara-meta-result:focus {
+    background: #f0f6fc;
+    color: #0a4b78;
+}
+
+.lunara-meta-status {
+    min-height: 18px;
+    margin: 4px 0 0;
+    color: #50575e;
+    font-size: 13px;
+}
+
+/* Row tools: move and remove. */
+.lunara-meta-row-tools {
+    white-space: nowrap;
+}
+
+.lunara-meta-move,
+.lunara-meta-remove {
+    min-height: 30px;
+    padding: 4px 6px;
+    font-size: 13px;
+}
+
+.lunara-meta-fields .lunara-meta-remove {
+    color: #b32d2e;
+}
+
+.lunara-meta-fields .lunara-meta-remove:hover,
+.lunara-meta-fields .lunara-meta-remove:focus {
+    color: #8a2424;
+}
+
+.lunara-meta-rows table {
+    margin-top: 2px;
+}
+
+.lunara-meta-rows td {
+    vertical-align: middle;
+}
+
+/* Image fields. */
+.lunara-meta-image-preview img {
+    display: block;
+    max-width: 240px;
+    height: auto;
+    margin: 0 0 8px;
+    border: 1px solid #dcdcde;
+}
+
+/* Essay Builder. */
+.lunara-essay-modules {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.lunara-essay-module {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    margin: 0 0 12px;
+    padding: 12px;
+    border: 1px solid #c3c4c7;
+    border-left: 4px solid #9a7a2f;
+    background: #fff;
+}
+
+.lunara-essay-module-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 12px;
+}
+
+.lunara-essay-add {
+    margin: 0;
+}
+
+.lunara-essay-add .lunara-meta-label {
+    display: inline-block;
+    margin-right: 6px;
+}
+
+@media (max-width: 782px) {
+    .lunara-meta-rows table,
+    .lunara-meta-rows tbody,
+    .lunara-meta-rows tr,
+    .lunara-meta-rows td {
+        display: block;
+        width: auto;
+    }
+
+    .lunara-meta-rows thead {
+        display: none;
+    }
+
+    .lunara-meta-move,
+    .lunara-meta-remove {
+        min-height: 40px;
+    }
+}

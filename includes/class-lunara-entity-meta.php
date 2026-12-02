@@ -9,7 +9,8 @@
  * - A scalar field is one row named after the field.
  * - A relationship is one row holding an array of post IDs. IDs are stored
  *   as strings, because the theme finds a person's films with a LIKE on the
- *   quoted ID.
+ *   quoted ID. A row that holds integer IDs is read as well, and a query on
+ *   the quoted ID is widened to find it. No row is rewritten in bulk.
  * - A row list is a count in the parent key plus one row per cell, named
  *   parent_{i}_{sub}. A plain array in the parent key is also read.
  *
@@ -33,9 +34,10 @@ final class Lunara_Entity_Meta {
     /** A stored count above this is treated as damaged data. */
     const MAX_ROWS = 100;
 
-    /** Register the schema with WordPress. */
+    /** Register the schema with WordPress, and the query normaliser. */
     public static function init() {
         add_action( 'init', array( __CLASS__, 'register' ), 30 );
+        add_action( 'pre_get_posts', array( __CLASS__, 'normalize_relationship_query' ) );
     }
 
     /**
@@ -531,6 +533,141 @@ final class Lunara_Entity_Meta {
         }
 
         return self::write_rows( (int) $post_id, $name, $definition, $rows );
+    }
+
+    /**
+     * Names of the relationship fields, across all post types.
+     *
+     * @return array<int,string>
+     */
+    public static function relationship_names() {
+        $names = array();
+        foreach ( self::schema() as $fields ) {
+            foreach ( $fields as $name => $definition ) {
+                if ( 'ids' === $definition['type'] ) {
+                    $names[] = $name;
+                }
+            }
+        }
+
+        return array_values( array_unique( $names ) );
+    }
+
+    /**
+     * A meta query group that finds a post ID in a stored relationship.
+     *
+     * A relationship is one serialized array. Most rows hold the IDs as
+     * strings, so the ID appears as "123" with its quotes. Some rows were
+     * written with integer IDs and hold i:123; instead. This group matches
+     * both, so the integer rows need no bulk rewrite.
+     *
+     * The second clause is a pattern, not a plain LIKE. In a serialized
+     * array a key and a value look the same (i:1;), so the pattern walks the
+     * key and value pairs from the start and only accepts the ID as a value.
+     *
+     * @param string $name       Relationship field name, for example "directors".
+     * @param int    $related_id Post ID to find.
+     * @return array<string|int,mixed> Empty when the ID is not positive.
+     */
+    public static function relationship_clause( $name, $related_id ) {
+        $related_id = abs( (int) $related_id );
+        $name       = is_string( $name ) ? $name : '';
+        if ( $related_id <= 0 || '' === $name ) {
+            return array();
+        }
+
+        return array(
+            'relation'            => 'OR',
+            // WP_Meta_Query drops a key that is not an array. It marks the
+            // group so it is never expanded twice.
+            'lunara_relationship' => true,
+            array(
+                'key'     => $name,
+                'value'   => '"' . $related_id . '"',
+                'compare' => 'LIKE',
+            ),
+            array(
+                'key'     => $name,
+                'value'   => self::integer_id_pattern( $related_id ),
+                'compare' => 'REGEXP',
+            ),
+        );
+    }
+
+    /**
+     * Pattern for a serialized array that holds this ID as an integer value.
+     *
+     * It uses only syntax that MySQL and MariaDB share, with no backslash.
+     *
+     * @param int $related_id Post ID.
+     * @return string
+     */
+    public static function integer_id_pattern( $related_id ) {
+        return '^a:[0-9]+:[{](i:[0-9]+;(i:[0-9]+|s:[0-9]+:"[^"]*");)*i:[0-9]+;i:' . abs( (int) $related_id ) . ';';
+    }
+
+    /**
+     * Read-time repair for relationship queries.
+     *
+     * The theme and the Debrief suggestions find a person's films with a
+     * LIKE on the quoted ID. That misses a row written with integer IDs.
+     * Before a query runs, each such clause on a relationship field is
+     * widened to match both stored shapes. Nothing is written.
+     *
+     * @param WP_Query $query Query about to run.
+     */
+    public static function normalize_relationship_query( $query ) {
+        if ( ! is_object( $query ) || ! method_exists( $query, 'get' ) || ! method_exists( $query, 'set' ) ) {
+            return;
+        }
+
+        $meta_query = $query->get( 'meta_query' );
+        if ( ! is_array( $meta_query ) || empty( $meta_query ) ) {
+            return;
+        }
+
+        $widened = self::widen_relationship_clauses( $meta_query, self::relationship_names(), 0 );
+        if ( $widened !== $meta_query ) {
+            $query->set( 'meta_query', $widened );
+        }
+    }
+
+    /**
+     * Widen the quoted-ID clauses in a meta query.
+     *
+     * @param array<string|int,mixed> $meta_query Meta query, or a nested group.
+     * @param array<int,string>       $names      Relationship field names.
+     * @param int                     $depth      Nesting depth so far.
+     * @return array<string|int,mixed>
+     */
+    private static function widen_relationship_clauses( $meta_query, $names, $depth ) {
+        if ( $depth > 5 || ! empty( $meta_query['lunara_relationship'] ) ) {
+            return $meta_query;
+        }
+
+        foreach ( $meta_query as $index => $clause ) {
+            if ( ! is_array( $clause ) ) {
+                continue;
+            }
+
+            if ( ! isset( $clause['key'] ) ) {
+                $meta_query[ $index ] = self::widen_relationship_clauses( $clause, $names, $depth + 1 );
+                continue;
+            }
+
+            if ( is_string( $clause['key'] )
+                && in_array( $clause['key'], $names, true )
+                && isset( $clause['compare'], $clause['value'] )
+                && is_string( $clause['compare'] )
+                && 'LIKE' === strtoupper( $clause['compare'] )
+                && is_string( $clause['value'] )
+                && preg_match( '/^"([1-9][0-9]*)"$/', $clause['value'], $match )
+            ) {
+                $meta_query[ $index ] = self::relationship_clause( $clause['key'], (int) $match[1] );
+            }
+        }
+
+        return $meta_query;
     }
 
     /**

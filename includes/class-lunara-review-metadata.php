@@ -1,9 +1,17 @@
 <?php
-/** Review scalar storage compatibility with the legacy unified ACF group. */
+/**
+ * Storage for the fifteen Review scalar keys ("_lunara_score" and the rest).
+ *
+ * A field plugin once wrote its reference string ("field_lunara_score") into
+ * the same row as the value. Some Reviews still hold that string. Nothing is
+ * repaired in bulk. read() resolves such a row when it is read and never
+ * writes. write() stores the value in "_lunara_x" and the marker in
+ * "__lunara_x". This class hooks nothing and calls no field plugin.
+ */
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 final class Lunara_Review_Metadata {
-    /** Confirmed field keys from the existing, disabled unified Review group. */
+    /** The fifteen keys, by their historical field key. The key is data only. */
     public static function fields() {
         $fields = array(
             'lunara_score' => array( 'number', 'number' ),
@@ -25,37 +33,6 @@ final class Lunara_Review_Metadata {
         return $definitions;
     }
 
-    public static function init() {
-        foreach ( self::fields() as $key => $definition ) {
-            add_filter( 'acf/load_field/key=' . $key, array( __CLASS__, 'load_field' ) );
-            add_filter( 'acf/load_value/key=' . $key, array( __CLASS__, 'load_value' ), 20, 3 );
-        }
-        add_filter( 'acf/pre_load_reference', array( __CLASS__, 'load_reference' ), 20, 3 );
-        add_filter( 'acf/pre_update_value', array( __CLASS__, 'update_value' ), 20, 4 );
-        add_filter( 'acf/pre_delete_metadata', array( __CLASS__, 'delete_old_name' ), 20, 4 );
-    }
-
-    private static function definition( $field ) {
-        $definitions = self::fields();
-        $key = isset( $field['key'] ) ? $field['key'] : '';
-        if ( ! isset( $definitions[ $key ] ) ) { return null; }
-        $definition = $definitions[ $key ];
-        if ( ! in_array( $field['name'] ?? '', array( $definition['name'], $definition['meta'] ), true )
-            || ! in_array( $field['type'] ?? '', array( $definition['source_type'], $definition['type'] ), true )
-            || ! in_array( (string) ( $field['parent'] ?? '' ), array( '103886', 'group_lunara_review_unified' ), true ) ) { return null; }
-        return $definition;
-    }
-
-    /** Keep keys and database definitions unchanged; move runtime references away from values. */
-    public static function load_field( $field ) {
-        $definition = self::definition( $field );
-        if ( null === $definition ) { return $field; }
-        $field['name'] = $definition['meta'];
-        $field['_name'] = $definition['meta'];
-        $field['type'] = $definition['type'];
-        return $field;
-    }
-
     private static function is_review( $post_id ) {
         return is_numeric( $post_id ) && (int) $post_id > 0 && 'review' === get_post_type( (int) $post_id );
     }
@@ -73,7 +50,7 @@ final class Lunara_Review_Metadata {
         return $field_key === $value || ( 'url' === $definition['type'] && 'http://' . $field_key === $value );
     }
 
-    /** Convert the two historical ACF shapes without ever casting an array to text. */
+    /** Convert the two historical stored shapes without ever casting an array to text. */
     private static function normalize( $value, $definition ) {
         if ( 'url' === $definition['type'] ) {
             if ( is_array( $value ) ) { $value = $value['ID'] ?? $value['id'] ?? null; }
@@ -100,7 +77,7 @@ final class Lunara_Review_Metadata {
         return is_scalar( $value ) ? (string) $value : null;
     }
 
-    /** Read legacy values or actual ACF values, preserving explicit canonical clears. */
+    /** Read the value, resolving an old reference string. Never writes. An explicit clear stays a clear. */
     public static function read( $post_id, $key ) {
         $value = get_post_meta( $post_id, $key, true );
         $field_key = self::key_for_meta( $key );
@@ -127,57 +104,7 @@ final class Lunara_Review_Metadata {
         return '' === trim( self::read( $post_id, $key ) );
     }
 
-    public static function load_value( $value, $post_id, $field ) {
-        $definition = self::definition( $field );
-        return null !== $definition && self::is_review( $post_id ) ? self::read( (int) $post_id, $definition['meta'] ) : $value;
-    }
-
-    /** Alias old selectors, including after the old reference key becomes a real value. */
-    public static function load_reference( $reference, $name, $post_id ) {
-        if ( null !== $reference || ! self::is_review( $post_id ) ) { return $reference; }
-        foreach ( self::fields() as $key => $definition ) {
-            if ( $name === $definition['name'] || $name === $definition['meta'] ) { return $key; }
-        }
-        return $reference;
-    }
-
-    /** Explicit native editor submissions own their duplicate scalar controls. */
-    private static function native_value( $post_id, $definition, &$submitted ) {
-        $submitted = false;
-        if ( (int) ( $_POST['post_ID'] ?? 0 ) !== (int) $post_id || ! current_user_can( 'edit_post', $post_id ) || ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) ) { return null; }
-        $name = $definition['name'];
-        if ( isset( $_POST['lunara_debrief_nonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['lunara_debrief_nonce'] ) ), 'lunara_debrief_nonce' ) && array_key_exists( $name, $_POST ) ) {
-            $submitted = true;
-            return wp_unslash( $_POST[ $name ] );
-        }
-        if ( isset( $_POST['lunara_review_editorial_controls_nonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['lunara_review_editorial_controls_nonce'] ) ), 'lunara_review_editorial_controls_nonce' ) && 'lunara_review_hero_banner' === $name && array_key_exists( $name, $_POST ) ) {
-            $submitted = true;
-            return wp_unslash( $_POST[ $name ] );
-        }
-        if ( ! isset( $_POST['lunara_review_image_studio_nonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['lunara_review_image_studio_nonce'] ) ), 'lunara_review_image_studio_save' ) ) { return null; }
-        foreach ( array( 'hero_banner', 'context_shot', 'visual_evidence', 'thematic_echo' ) as $slot ) {
-            if ( 'lunara_review_' . $slot . '_caption' === $name && isset( $_POST['lunara_review_image_caption'] ) && is_array( $_POST['lunara_review_image_caption'] ) && array_key_exists( $slot, $_POST['lunara_review_image_caption'] ) ) {
-                $submitted = true;
-                return wp_unslash( $_POST['lunara_review_image_caption'][ $slot ] );
-            }
-            if ( 'lunara_review_' . $slot === $name && isset( $_POST['lunara_review_image_mode'][ $slot ] ) ) {
-                $submitted = true;
-                if ( ! empty( $_POST['lunara_review_image_clear'][ $slot ] ) ) { return ''; }
-                $attachment_id = $_POST['lunara_review_image_id'][ $slot ] ?? 0;
-                return is_scalar( $attachment_id ) && (int) $attachment_id > 0 ? (int) $attachment_id : self::read( $post_id, $definition['meta'] );
-            }
-        }
-        return null;
-    }
-
-    private static function flush( $post_id, $definition ) {
-        if ( function_exists( 'acf_flush_value_cache' ) ) {
-            acf_flush_value_cache( $post_id, $definition['name'] );
-            acf_flush_value_cache( $post_id, $definition['meta'] );
-        }
-    }
-
-    /** Persist canonical data and its separate reference only during an authorized write. */
+    /** Store the value and its separate marker row, then read both back. */
     public static function write( $post_id, $key, $value ) {
         $field_key = self::key_for_meta( $key );
         if ( '' === $field_key || ! self::is_review( $post_id ) ) { return false; }
@@ -189,41 +116,6 @@ final class Lunara_Review_Metadata {
         update_post_meta( $post_id, $key, wp_slash( $value ) );
         if ( (string) get_post_meta( $post_id, $key, true ) !== $value ) { return false; }
         update_post_meta( $post_id, '_' . $key, $field_key );
-        self::flush( $post_id, $definition );
         return $field_key === get_post_meta( $post_id, '_' . $key, true );
-    }
-
-    /** ACF old-name lookups can overwrite field.name; route every confirmed key explicitly. */
-    public static function update_value( $check, $value, $post_id, $field ) {
-        if ( null !== $check || ! self::is_review( $post_id ) || ! isset( self::fields()[ $field['key'] ?? '' ] ) ) { return $check; }
-        $definition = self::definition( $field );
-        if ( null === $definition ) { return false; }
-        // ACF form values retain WordPress request slashes; API values do not.
-        if ( function_exists( 'acf_get_data' ) && acf_get_data( 'acf_saving_submitted_values' ) ) {
-            $value = wp_unslash( $value );
-        }
-        $native = self::native_value( $post_id, $definition, $submitted );
-        if ( $submitted ) { $value = $native; }
-        // Null is ACF's explicit delete operation; empty strings remain saved clears.
-        if ( null === $value ) {
-            delete_post_meta( $post_id, $definition['meta'] );
-            delete_post_meta( $post_id, '_' . $definition['meta'] );
-            self::flush( $post_id, $definition );
-            return '' === get_post_meta( $post_id, $definition['meta'], true );
-        }
-        return self::write( $post_id, $definition['meta'], $value );
-    }
-
-    /** Old-name delete_field must not delete the canonical value as its reference. */
-    public static function delete_old_name( $check, $post_id, $name, $hidden ) {
-        if ( null !== $check || ! self::is_review( $post_id ) ) { return $check; }
-        foreach ( self::fields() as $definition ) {
-            if ( $name !== $definition['name'] ) { continue; }
-            $key = ( $hidden ? '_' : '' ) . $definition['meta'];
-            $result = delete_post_meta( $post_id, $key );
-            self::flush( $post_id, $definition );
-            return $result;
-        }
-        return $check;
     }
 }
