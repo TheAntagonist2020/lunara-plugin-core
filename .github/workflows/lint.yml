@@ -55,6 +55,13 @@ jobs:
           php tests/core-lifecycle-regression.php
           php tests/review-metadata-regression.php
           php tests/entity-meta-regression.php
+          php tests/relationship-read-regression.php
+
+      - name: Native editor boxes
+        run: |
+          set -e
+          php tests/entity-admin-regression.php
+          php tests/essay-modules-regression.php
 
       - name: Brand name in visible copy
         run: php tests/brand-name-regression.php
@@ -132,6 +139,11 @@ jobs:
         run: |
           set -e
           LUNARA_FIELD_PLUGIN=absent php tests/entity-meta-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/relationship-read-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/entity-admin-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/essay-modules-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/review-metadata-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/movie-entity-schema-regression.php
           LUNARA_FIELD_PLUGIN=absent php tests/debrief-studio-regression.php
           LUNARA_FIELD_PLUGIN=absent php tests/movie-import-admin-regression.php
           LUNARA_FIELD_PLUGIN=absent php tests/review-draft-import-admin-regression.php
