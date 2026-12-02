@@ -260,37 +260,6 @@ final class Lunara_Essays {
     }
 
     /**
-     * Put the stored text back into each value the editor did not edit.
-     *
-     * A value that came back as its hidden copy did was not edited. A
-     * browser does not post it back byte for byte, so the stored text it
-     * was printed from takes its place. The module keeps its posted key,
-     * which is its stored position, also after a move.
-     *
-     * @param array<int|string,mixed>         $submitted Unslashed posted modules.
-     * @param array<int|string,mixed>         $copies    Unslashed hidden copies.
-     * @param array<int,array<string,string>> $stored    Modules as get_modules() returns them, as the box printed them.
-     * @return array<int,mixed> Modules in posted order.
-     */
-    private static function with_stored_values( $submitted, $copies, $stored ) {
-        $modules = array();
-
-        foreach ( $submitted as $key => $module ) {
-            $copy = isset( $copies[ $key ] ) && is_array( $copies[ $key ] ) ? $copies[ $key ] : array();
-            if ( is_array( $module ) && isset( $stored[ $key ], $module['layout'], $copy['layout'] ) && $module['layout'] === $copy['layout'] && $stored[ $key ]['layout'] === $module['layout'] ) {
-                foreach ( $module as $sub => $value ) {
-                    if ( 'layout' !== $sub && array_key_exists( $sub, $copy ) && $copy[ $sub ] === $value && isset( $stored[ $key ][ $sub ] ) ) {
-                        $module[ $sub ] = $stored[ $key ][ $sub ];
-                    }
-                }
-            }
-            $modules[] = $module;
-        }
-
-        return $modules;
-    }
-
-    /**
      * The posted modules that hold content, under their posted keys.
      *
      * The script can add a module. A module with nothing typed in it is not
@@ -642,7 +611,7 @@ final class Lunara_Essays {
         // text.
         $stored  = self::get_modules( $post_id );
         $printed = isset( $_POST[ self::PRINTED_NAME ] ) ? wp_unslash( $_POST[ self::PRINTED_NAME ] ) : null;
-        $raw     = Lunara_Form_Copy::is_printed( $printed, $stored ) ? self::with_stored_values( $raw, $copies, $stored ) : array_values( $raw );
+        $raw     = Lunara_Form_Copy::is_printed( $printed, $stored ) ? Lunara_Form_Copy::with_stored_cells( $raw, $copies, $stored ) : array_values( $raw );
 
         // Prose follows the post content rule: a user who may post
         // unfiltered HTML keeps it, anyone else has it filtered.

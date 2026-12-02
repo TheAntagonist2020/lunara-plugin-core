@@ -39,6 +39,7 @@ final class Lunara_Entity_Admin {
     const NONCE_NAME    = 'lunara_entity_fields_nonce';
     const FIELD_NAME    = 'lunara_entity';
     const COPY_NAME     = 'lunara_entity_copy';
+    const PRINTED_NAME  = 'lunara_entity_printed';
     const SEARCH_ACTION = 'lunara_entity_post_search';
     const SEARCH_LIMIT  = 12;
     const SCRIPT_HANDLE = 'lunara-core-meta-fields';
@@ -282,6 +283,7 @@ final class Lunara_Entity_Admin {
             Lunara_Form_Copy::checkbox( $copy, '1', (bool) $value );
         } elseif ( 'rows' === $type ) {
             self::render_rows( $id, $input, $copy, $label, $definition, is_array( $value ) ? $value : array() );
+            Lunara_Form_Copy::printed( self::PRINTED_NAME . '[' . $name . ']', is_array( $value ) ? array_values( $value ) : array() );
         } else {
             echo '<label class="lunara-meta-label" for="' . esc_attr( $id ) . '">' . esc_html( $label ) . '</label>';
             self::render_scalar_input( $id, $input, $copy, $type, $value );
@@ -728,10 +730,19 @@ final class Lunara_Entity_Admin {
 
         if ( 'rows' === $type ) {
             $rows = self::filled_rows( isset( $raw[ $name ] ) ? $raw[ $name ] : null );
-            if ( self::filled_rows( isset( $copies[ $name ] ) ? $copies[ $name ] : null ) === $rows ) {
+            $copy = isset( $copies[ $name ] ) ? $copies[ $name ] : null;
+            if ( self::filled_rows( $copy ) === $rows ) {
                 return '';
             }
-            return self::save_rows( $post_id, $name, $definition, array_values( $rows ) );
+
+            // The table was edited. While the stored table is still the one
+            // the box printed, each cell the editor did not edit keeps its
+            // stored value.
+            $stored  = Lunara_Entity_Meta::get_rows( $post_id, $name );
+            $printed = isset( $_POST[ self::PRINTED_NAME ][ $name ] ) ? wp_unslash( $_POST[ self::PRINTED_NAME ][ $name ] ) : null;
+            $rows    = Lunara_Form_Copy::is_printed( $printed, $stored ) ? Lunara_Form_Copy::with_stored_cells( $rows, $copy, $stored ) : array_values( $rows );
+
+            return self::save_rows( $post_id, $name, $definition, $rows );
         }
 
         // The control came back as its copy did. It was not edited.

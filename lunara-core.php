@@ -605,9 +605,14 @@ final class Lunara_Core {
         // A form without the copies is not complete. Its Review fields are
         // left alone.
         $copies = Lunara_Form_Copy::posted( Lunara_Form_Copy::REVIEW_CONTROLS );
-        $posted = wp_unslash( $_POST );
+        $posted = array();
+        foreach ( array( 'lunara_score', 'lunara_year', 'lunara_imdb_title_id', 'lunara_where', 'lunara_theme_echo', 'lunara_counter_program', 'lunara_career_context' ) as $field ) {
+            if ( isset( $_POST[ $field ] ) && is_scalar( $_POST[ $field ] ) ) {
+                $posted[ $field ] = wp_unslash( $_POST[ $field ] );
+            }
+        }
         foreach ( array( 'lunara_score', 'lunara_year', 'lunara_imdb_title_id', 'lunara_where', 'lunara_theme_echo', 'lunara_counter_program' ) as $field ) {
-            if ( null !== $copies && isset( $posted[ $field ] ) && is_scalar( $posted[ $field ] ) && ! Lunara_Form_Copy::is_untouched( $posted, $copies, $field ) ) {
+            if ( null !== $copies && isset( $posted[ $field ] ) && ! Lunara_Form_Copy::is_untouched( $posted, $copies, $field ) ) {
                 Lunara_Review_Metadata::write( $post_id, '_' . $field, $posted[ $field ] );
             }
         }
@@ -639,7 +644,7 @@ final class Lunara_Core {
             }
         }
 
-        if ( isset( $posted['lunara_career_context'] ) && is_scalar( $posted['lunara_career_context'] ) ) {
+        if ( isset( $posted['lunara_career_context'] ) ) {
             if ( null !== $copies
                 && ! Lunara_Form_Copy::is_untouched( $posted, $copies, 'lunara_career_context' )
                 && Lunara_Review_Metadata::write( $post_id, '_lunara_career_context', sanitize_text_field( $posted['lunara_career_context'] ) )
@@ -729,9 +734,9 @@ final class Lunara_Core {
             return;
         }
 
-        $posted = wp_unslash( $_POST );
         foreach ( array( 'lunara_director', 'lunara_runtime', 'lunara_studio' ) as $field ) {
-            if ( isset( $posted[ $field ] ) && is_scalar( $posted[ $field ] ) && ! Lunara_Form_Copy::is_untouched( $posted, $copies, $field ) ) {
+            $posted = isset( $_POST[ $field ] ) && is_scalar( $_POST[ $field ] ) ? array( $field => wp_unslash( $_POST[ $field ] ) ) : array();
+            if ( ! empty( $posted ) && ! Lunara_Form_Copy::is_untouched( $posted, $copies, $field ) ) {
                 update_post_meta( $post_id, '_' . $field, wp_slash( sanitize_text_field( $posted[ $field ] ) ) );
             }
         }

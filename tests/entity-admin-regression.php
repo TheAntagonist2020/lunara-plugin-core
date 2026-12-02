@@ -604,6 +604,24 @@ foreach ( array( 28, 43 ) as $entity_id ) {
 	lunara_box_same( array(), lunara_box_writes(), "An untouched save of post {$entity_id} with stored entities writes nothing." );
 	lunara_box_same( $before, lunara_entity_admin_meta( $entity_id ), "Post {$entity_id} keeps its stored entities, its odd date and its unknown access type." );
 }
+// Editing one cell of the table writes that cell. The cells beside it keep
+// their stored text, also the one a browser posts back decoded.
+$form                                                 = lunara_entity_admin_form( 28 );
+$form['lunara_entity']['where_to_watch'][1]['url']    = 'https://example.test/library-two';
+lunara_entity_admin_save( 28, $form );
+lunara_box_same( 'https://example.test/library-two', get_post_meta( 28, 'where_to_watch_1_url' ), 'The edited link is stored.' );
+lunara_box_same( 'Barnes &amp; Noble', get_post_meta( 28, 'where_to_watch_0_provider_name' ), 'A provider name with a stored entity keeps its stored text when another cell is edited.' );
+lunara_box_same( 'Drama &amp; Romance', get_post_meta( 28, 'genres' ), 'A text field beside the edited table keeps its stored entity.' );
+// When another writer changed the table after the form was loaded, the
+// position of a cell no longer says which stored value it was. The posted
+// text is then cleaned and saved as the editor saw it.
+$form                                                 = lunara_entity_admin_form( 28 );
+$GLOBALS['lunara_box_test']['meta'][28]['where_to_watch_0_provider_name'] = 'Changed &amp; stored later';
+$form['lunara_entity']['where_to_watch'][1]['url']    = 'https://example.test/library-three';
+lunara_entity_admin_save( 28, $form );
+lunara_box_same( 'Barnes & Noble', get_post_meta( 28, 'where_to_watch_0_provider_name' ), 'An edited older table is saved as the editor saw it.' );
+lunara_box_same( 'https://example.test/library-three', get_post_meta( 28, 'where_to_watch_1_url' ), 'The edit made in the older table is stored.' );
+
 foreach ( array( array( 'actor', 'director' ), array( 'Director' ), array( 'director', 'producer' ), 'actor' ) as $stored_roles ) {
 	$GLOBALS['lunara_box_test']['meta'][34] = array( 'roles' => $stored_roles );
 	lunara_entity_admin_save( 34, lunara_entity_admin_form( 34 ) );

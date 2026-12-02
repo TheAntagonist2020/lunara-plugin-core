@@ -110,6 +110,38 @@ final class Lunara_Form_Copy {
     }
 
     /**
+     * Put the stored value back into each cell the editor did not edit.
+     *
+     * For a row table or a module list the editor changed. A cell that
+     * came back as its copy did was not edited. A browser does not post it
+     * back byte for byte, so the stored value it was printed from takes its
+     * place. A row keeps its posted key, which is its stored position, also
+     * after a move. Call this only when is_printed() is true.
+     *
+     * @param array<int|string,mixed> $posted Unslashed posted rows.
+     * @param array<int|string,mixed> $copies Unslashed hidden copies of the rows.
+     * @param array<int,mixed>        $stored The stored rows the box printed.
+     * @return array<int,mixed> Rows in posted order.
+     */
+    public static function with_stored_cells( $posted, $copies, $stored ) {
+        $rows = array();
+
+        foreach ( is_array( $posted ) ? $posted : array() as $key => $row ) {
+            $copy = is_array( $copies ) && isset( $copies[ $key ] ) && is_array( $copies[ $key ] ) ? $copies[ $key ] : array();
+            if ( is_array( $row ) && isset( $stored[ $key ] ) && is_array( $stored[ $key ] ) ) {
+                foreach ( $row as $cell => $value ) {
+                    if ( array_key_exists( $cell, $copy ) && $copy[ $cell ] === $value && isset( $stored[ $key ][ $cell ] ) && is_scalar( $stored[ $key ][ $cell ] ) ) {
+                        $row[ $cell ] = (string) $stored[ $key ][ $cell ];
+                    }
+                }
+            }
+            $rows[] = $row;
+        }
+
+        return $rows;
+    }
+
+    /**
      * A short fingerprint of a stored list.
      *
      * @param mixed $stored Stored list.

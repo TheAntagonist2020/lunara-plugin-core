@@ -160,6 +160,13 @@ const backdrop = movie + ' [data-name="backdrop_image"]';
             equal(stored.where_to_watch[0].provider_name, ' Barnes &amp; Noble ', 'A table the editor did not touch keeps its stored text');
         });
 
+        await run('Editing one cell of the provider table keeps the stored text of the cells beside it', { markup: document(oldBoxes) }, async page => {
+            await page.locator(watch + ' tbody tr:nth-child(2) input[name$="[url]"]').fill('https://example.test/library-two');
+            const stored = save(await body(page), oldShapes);
+            equal(stored.where_to_watch[1].url, 'https://example.test/library-two', 'The edited link is stored');
+            equal(stored.where_to_watch[0], { provider_name: ' Barnes &amp; Noble ', access_type: 'buy', url: 'www.example.test/bn' }, 'The row beside it keeps its stored entity, its spaces and its link with no scheme');
+        });
+
         await run('The provider table adds, moves and removes rows', {}, async page => {
             equal(await page.locator(watch + ' [data-lunara-rows-add]').isVisible(), true, 'The script shows the add-row button');
             equal(await providers(page), ['Criterion Channel', 'Apple TV', ''], 'Stored rows and one blank row are shown');
