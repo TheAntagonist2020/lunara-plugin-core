@@ -689,4 +689,16 @@ lunara_suggestion_assert_same( array(), $GLOBALS['lunara_suggestion_test']['writ
 lunara_suggestion_assert_same( array(), $GLOBALS['lunara_suggestion_test']['network_calls'], 'No exercised suggestion or CLI path may issue a remote request.' );
 lunara_suggestion_assert_same( array(), $GLOBALS['lunara_suggestion_test']['provider_calls'], 'Candidates are data only: provider objects, callbacks and caches must never be invoked.' );
 
+// 0.9.0: the Review identity is read through the Review metadata layer.
+// Review 96 still holds an old reference string in its value row; the real
+// IMDb ID sits in the unprefixed row.
+$GLOBALS['lunara_suggestion_test']['posts'][96] = array( 'post_type' => 'review', 'post_status' => 'draft', 'title' => 'Old Reference Row' );
+$GLOBALS['lunara_suggestion_test']['meta'][96]  = array( '_lunara_imdb_title_id' => 'field_lunara_imdb_title_id', 'lunara_imdb_title_id' => 'tt0000010' );
+$reference_report = Lunara_Debrief_Suggestions::for_review( 96, array( 'role' => 'career_context', 'limit' => 2 ) );
+lunara_suggestion_assert_same( 'ready', $reference_report['source_status'], 'A Review whose identity row holds an old reference string must still resolve its source Movie.' );
+lunara_suggestion_assert_same( 10, $reference_report['source_film']['movie_id'], 'The source Movie must come from the real IMDb ID.' );
+$GLOBALS['lunara_suggestion_test']['meta'][96] = array( '_lunara_imdb_title_id' => 'field_lunara_imdb_title_id' );
+lunara_suggestion_assert_true( 'ready' !== Lunara_Debrief_Suggestions::for_review( 96, array( 'role' => 'career_context' ) )['source_status'], 'A reference string alone is never a source identity.' );
+lunara_suggestion_assert_same( array(), $GLOBALS['lunara_suggestion_test']['writes'], 'Reading through the metadata layer must not write.' );
+
 echo 'Debrief suggestion regression checks passed (' . $GLOBALS['lunara_suggestion_test']['assertions'] . " assertions).\n";

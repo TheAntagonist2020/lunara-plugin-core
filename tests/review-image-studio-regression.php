@@ -53,9 +53,63 @@ function get_post_type( $post_id ) {
 	return $GLOBALS['lunara_image_studio_test']['post_types'][ $post_id ] ?? '';
 }
 
+// Movies whose identity matches the query, like a meta query on the two
+// identity keys.
 function get_posts( $args ) {
-	unset( $args );
-	return array( 20 );
+	$ids = array();
+	foreach ( $GLOBALS['lunara_image_studio_test']['post_types'] as $post_id => $post_type ) {
+		if ( 'movie' !== $post_type ) {
+			continue;
+		}
+		foreach ( $args['meta_query'] ?? array() as $condition ) {
+			if ( is_array( $condition ) && (string) get_post_meta( $post_id, $condition['key'] ) === (string) $condition['value'] ) {
+				$ids[] = $post_id;
+				break;
+			}
+		}
+	}
+	return $ids;
+}
+
+// Tripwire: Image Studio must work with no field plugin, so none may be called.
+function get_field() { throw new LogicException( 'get_field() was called.' ); }
+function update_field() { throw new LogicException( 'update_field() was called.' ); }
+function acf_add_local_field_group() { throw new LogicException( 'acf_add_local_field_group() was called.' ); }
+
+// Match WordPress's slashing boundary instead of hiding it.
+function wp_unslash( $value ) {
+	if ( is_array( $value ) ) { return array_map( 'wp_unslash', $value ); }
+	return is_string( $value ) ? stripslashes( $value ) : $value;
+}
+function wp_slash( $value ) {
+	if ( is_array( $value ) ) { return array_map( 'wp_slash', $value ); }
+	return is_string( $value ) ? addslashes( $value ) : $value;
+}
+function sanitize_text_field( $value ) { return trim( strip_tags( (string) $value ) ); }
+function sanitize_textarea_field( $value ) { return trim( strip_tags( (string) $value ) ); }
+function wp_verify_nonce( $nonce, $action ) { return 'nonce:' . $action === $nonce; }
+function wp_attachment_is_image( $attachment_id ) { return isset( $GLOBALS['lunara_image_studio_test']['urls'][ $attachment_id ] ); }
+function set_post_thumbnail( $post_id, $attachment_id ) { $GLOBALS['lunara_image_studio_test']['thumbnails'][ $post_id ] = $attachment_id; return true; }
+function update_post_meta( $post_id, $key, $value ) {
+	if ( $key === ( $GLOBALS['lunara_image_studio_test']['fail_meta_key'] ?? '' ) ) {
+		return false;
+	}
+	$GLOBALS['lunara_image_studio_test']['meta'][ $post_id ][ $key ] = wp_unslash( $value );
+	return true;
+}
+function delete_post_meta( $post_id, $key ) {
+	unset( $GLOBALS['lunara_image_studio_test']['meta'][ $post_id ][ $key ] );
+	return true;
+}
+
+/** Submit the Image Studio box of one Review through its save handler. */
+function lunara_image_studio_submit( $review_id, $fields, $with_nonce = true ) {
+	$_POST = $fields;
+	if ( $with_nonce ) {
+		$_POST['lunara_review_image_studio_nonce'] = 'nonce:lunara_review_image_studio_save';
+	}
+	Lunara_Review_Image_Studio::save( $review_id, (object) array( 'ID' => $review_id, 'post_type' => get_post_type( $review_id ) ), true );
+	$_POST = array();
 }
 
 function get_post_thumbnail_id( $post_id ) {
@@ -71,7 +125,7 @@ function register_post_meta( $post_type, $key, $args ) {
 }
 
 function current_user_can() {
-	return true;
+	return empty( $GLOBALS['lunara_image_studio_test']['denied'] );
 }
 
 function lunara_image_studio_assert_same( $expected, $actual, $message ) {
@@ -167,6 +221,87 @@ $GLOBALS['lunara_image_studio_test']['thumbnails'][10] = 999;
 $GLOBALS['lunara_image_studio_test']['meta'][20]['tmdb_poster_url'] = $poster_url;
 lunara_image_studio_assert_same( $poster_url, Lunara_Review_Image_Studio::resolve_slot( 10, 'card' )['url'], 'Deleted attachments must not hide the dossier provider URL.' );
 
+// 0.9.0: every reader of the Review identity goes through the Review metadata
+// layer. Review 12 still holds an old reference string in the value row; the
+// real IMDb ID sits in the unprefixed row.
+$GLOBALS['lunara_image_studio_test']['post_types'][12] = 'review';
+$GLOBALS['lunara_image_studio_test']['meta'][12] = array(
+	'_lunara_imdb_title_id' => 'field_lunara_imdb_title_id',
+	'lunara_imdb_title_id'  => 'tt1234567',
+);
+lunara_image_studio_assert_same( 20, Lunara_Review_Image_Studio::resolve_movie_id( 12 ), 'A Review whose identity row holds an old reference string must still find its Film Dossier.' );
+lunara_image_studio_assert_same( 202, Lunara_Review_Image_Studio::resolve_slot( 12, 'hero_banner' )['attachment_id'], 'That Review must inherit the Film Dossier backdrop.' );
+$GLOBALS['lunara_image_studio_test']['post_types'][13] = 'review';
+$GLOBALS['lunara_image_studio_test']['meta'][13] = array( '_lunara_imdb_title_id' => 'field_lunara_imdb_title_id' );
+lunara_image_studio_assert_same( 0, Lunara_Review_Image_Studio::resolve_movie_id( 13 ), 'A reference string alone is never an identity.' );
+
+// 0.9.0: Image Studio writes with no field plugin. A custom image stores its
+// mirror URL through the Review metadata writer: the value in "_key", the
+// reference marker apart in "__key".
+$GLOBALS['lunara_image_studio_test']['post_types'][14] = 'review';
+$GLOBALS['lunara_image_studio_test']['meta'][14] = array(
+	'_lunara_imdb_title_id'       => 'tt1234567',
+	'_lunara_review_context_shot' => 'http://field_lunara_review_context_shot',
+);
+$before_unsigned = serialize( $GLOBALS['lunara_image_studio_test']['meta'] );
+lunara_image_studio_submit( 14, array( 'lunara_review_image_mode' => array( 'hero_banner' => 'custom' ), 'lunara_review_image_id' => array( 'hero_banner' => '204' ) ), false );
+lunara_image_studio_assert_same( $before_unsigned, serialize( $GLOBALS['lunara_image_studio_test']['meta'] ), 'A save with no Image Studio nonce must change nothing.' );
+
+lunara_image_studio_submit(
+	14,
+	array(
+		'lunara_review_image_mode'    => array( 'card' => 'custom', 'hero_banner' => 'custom', 'context_shot' => 'custom' ),
+		'lunara_review_image_id'      => array( 'card' => '204', 'hero_banner' => '204', 'context_shot' => '202' ),
+		'lunara_review_image_caption' => array( 'hero_banner' => 'A <b>caption</b>.' ),
+	)
+);
+lunara_image_studio_assert_same( 'https://lunarafilm.test/uploads/custom-card.jpg', get_post_meta( 14, '_lunara_review_hero_banner' ), 'A custom hero stores its mirror URL in the value row.' );
+lunara_image_studio_assert_same( 'field_lunara_review_hero_banner', get_post_meta( 14, '__lunara_review_hero_banner' ), 'The reference marker is stored apart from the value.' );
+lunara_image_studio_assert_same( 'https://lunarafilm.test/uploads/backdrop.jpg', get_post_meta( 14, '_lunara_review_context_shot' ), 'A new image replaces an old reference string in the value row.' );
+lunara_image_studio_assert_same( 'A caption.', get_post_meta( 14, '_lunara_review_hero_banner_caption' ), 'The caption is stored as text.' );
+lunara_image_studio_assert_same( 'https://lunarafilm.test/uploads/custom-card.jpg', get_post_meta( 14, '_lunara_review_card_image' ), 'The Card mirror is not one of the fifteen keys and keeps its plain row.' );
+lunara_image_studio_assert_same( '', get_post_meta( 14, '__lunara_review_card_image' ), 'The Card mirror gets no reference marker.' );
+lunara_image_studio_assert_same( 'https://lunarafilm.test/uploads/custom-card.jpg', Lunara_Review_Image_Studio::resolve_slot( 14, 'hero_banner' )['url'], 'The saved custom hero resolves.' );
+
+// A clear is recorded as a clear: an empty value with its marker, so an
+// importer does not refill the slot.
+lunara_image_studio_submit(
+	14,
+	array(
+		'lunara_review_image_mode'  => array( 'card' => 'auto', 'hero_banner' => 'auto' ),
+		'lunara_review_image_clear' => array( 'card' => '1', 'hero_banner' => '1' ),
+	)
+);
+lunara_image_studio_assert_true( array_key_exists( '_lunara_review_hero_banner', $GLOBALS['lunara_image_studio_test']['meta'][14] ), 'A cleared hero keeps its value row.' );
+lunara_image_studio_assert_same( '', get_post_meta( 14, '_lunara_review_hero_banner' ), 'A cleared hero stores an empty mirror URL.' );
+lunara_image_studio_assert_same( 'field_lunara_review_hero_banner', get_post_meta( 14, '__lunara_review_hero_banner' ), 'A cleared hero keeps the marker that makes the clear explicit.' );
+lunara_image_studio_assert_true( ! Lunara_Review_Metadata::is_empty( 14, '_lunara_review_hero_banner' ), 'An explicit clear is not a vacancy an importer may refill.' );
+lunara_image_studio_assert_true( ! array_key_exists( '_lunara_review_image_hero_banner_id', $GLOBALS['lunara_image_studio_test']['meta'][14] ), 'A cleared hero drops its attachment.' );
+lunara_image_studio_assert_true( ! array_key_exists( '_lunara_review_card_image', $GLOBALS['lunara_image_studio_test']['meta'][14] ), 'A cleared Card deletes its plain mirror row.' );
+lunara_image_studio_assert_same( 'https://lunarafilm.test/uploads/backdrop.jpg', get_post_meta( 14, '_lunara_review_context_shot' ), 'A slot that was not cleared keeps its image.' );
+lunara_image_studio_assert_same( 202, Lunara_Review_Image_Studio::resolve_slot( 14, 'hero_banner' )['attachment_id'], 'After a clear, Auto falls back to the Film Dossier backdrop.' );
+
+// If the mirror URL cannot be stored, it is cleared. It never keeps pointing
+// at the previous picture.
+lunara_image_studio_submit( 14, array( 'lunara_review_image_mode' => array( 'visual_evidence' => 'custom' ), 'lunara_review_image_id' => array( 'visual_evidence' => '202' ) ) );
+$GLOBALS['lunara_image_studio_test']['urls'][205] = 'not a web address';
+lunara_image_studio_submit( 14, array( 'lunara_review_image_mode' => array( 'visual_evidence' => 'custom' ), 'lunara_review_image_id' => array( 'visual_evidence' => '205' ) ) );
+lunara_image_studio_assert_same( '', get_post_meta( 14, '_lunara_review_visual_evidence' ), 'A mirror URL that fails its check must not leave the previous picture behind.' );
+unset( $GLOBALS['lunara_image_studio_test']['urls'][205] );
+
+// The Film Dossier backdrop is plain post meta, written and read back.
+$GLOBALS['lunara_image_studio_test']['meta'][14]['_lunara_review_image_mode_hero_banner'] = 'custom';
+$GLOBALS['lunara_image_studio_test']['meta'][14]['_lunara_review_image_hero_banner_id']   = 204;
+lunara_image_studio_submit( 14, array( 'lunara_review_image_sync_dossier_backdrop' => '1' ) );
+lunara_image_studio_assert_same( '204', get_post_meta( 20, 'backdrop_image' ), 'Sending the hero to the Film Dossier stores the attachment in the existing backdrop key.' );
+lunara_image_studio_assert_same( 'field_lunara_movie_backdrop_image', get_post_meta( 20, '_backdrop_image' ), 'The backdrop write keeps the reference row the other writers store.' );
+lunara_image_studio_assert_same( 204, Lunara_Entity_Meta::get( 20, 'backdrop_image' ), 'The native reader sees the new backdrop.' );
+lunara_image_studio_assert_same( 204, Lunara_Review_Image_Studio::resolve_slot( 12, 'hero_banner' )['attachment_id'], 'Another Review of the same film now inherits that backdrop.' );
+$GLOBALS['lunara_image_studio_test']['denied'] = true;
+lunara_image_studio_submit( 14, array( 'lunara_review_image_mode' => array( 'hero_banner' => 'off' ) ) );
+lunara_image_studio_assert_same( 'custom', get_post_meta( 14, '_lunara_review_image_mode_hero_banner' ), 'A user who cannot edit the Review must change nothing.' );
+$GLOBALS['lunara_image_studio_test']['denied'] = false;
+
 Lunara_Review_Image_Studio::register_meta();
 lunara_image_studio_assert_same( 10, count( $GLOBALS['lunara_image_studio_test']['registered_meta']['review'] ), 'Five slots must expose both mode and attachment ID through registered Review meta.' );
 
@@ -177,7 +312,6 @@ $importer  = file_get_contents( dirname( __DIR__ ) . '/includes/class-lunara-rev
 lunara_image_studio_assert_true( false !== strpos( $bootstrap, 'Lunara_Review_Image_Studio::init()' ), 'Core must initialize the Review Image Studio.' );
 lunara_image_studio_assert_true( false !== strpos( $studio, 'media_sideload_image' ), 'Remote provider artwork must be localizable into the Media Library.' );
 lunara_image_studio_assert_true( false !== strpos( $studio, 'set_post_thumbnail' ), 'Review and Film Dossier poster synchronization must remain explicit and supported.' );
-lunara_image_studio_assert_true( false !== strpos( $studio, 'field_lunara_movie_backdrop_image' ), 'Film Dossier backdrop synchronization must use the canonical ACF field.' );
 lunara_image_studio_assert_true( false !== strpos( $studio, 'wp_schedule_single_event' ), 'Saved IMDb identities must hydrate outside the editor request.' );
 lunara_image_studio_assert_true( false !== strpos( $studio, 'get_candidate_by_imdb' ), 'Identity hydration must call the provider gateway by canonical IMDb ID.' );
 lunara_image_studio_assert_true( false !== strpos( $studio, 'import_draft' ), 'Identity hydration must reuse or create a draft Film Dossier.' );

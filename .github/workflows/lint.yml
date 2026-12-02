@@ -54,6 +54,7 @@ jobs:
           set -e
           php tests/core-lifecycle-regression.php
           php tests/review-metadata-regression.php
+          php tests/entity-meta-regression.php
 
       - name: Brand name in visible copy
         run: php tests/brand-name-regression.php
@@ -74,6 +75,7 @@ jobs:
           set -e
           node tests/review-draft-import-browser.js
           node tests/review-draft-editor-browser.js
+          node tests/debrief-studio-browser.js
 
       - name: Debrief data contracts
         run: php tests/debrief-contract-regression.php
@@ -117,6 +119,7 @@ jobs:
         run: |
           set -e
           php tests/review-cpt-workspace-regression.php
+          php tests/review-library-identity-regression.php
           php tests/review-image-studio-regression.php
           php tests/review-artwork-queue-regression.php
           php tests/review-artwork-hydration-regression.php
