@@ -273,6 +273,54 @@ lunara_entity_meta_same( '0', get_post_meta( 20, 'where_to_watch' ), 'An empty l
 lunara_entity_meta_true( ! array_key_exists( 'where_to_watch_0_url', $GLOBALS['lunara_entity_meta_test']['meta'][20] ), 'Clearing deletes every row.' );
 lunara_entity_meta_true( ! Lunara_Entity_Meta::set_rows( 20, 'runtime', array() ), 'set_rows() must refuse a field that is not a row list.' );
 
+// Rows from an older field are read as stored. A link with no scheme is not
+// dropped, text keeps its bytes, and only a link with a scheme that is not
+// http or https reads as empty. The caller escapes on output.
+$GLOBALS['lunara_entity_meta_test']['post_types'][25] = 'movie';
+$GLOBALS['lunara_entity_meta_test']['meta'][25]       = array(
+	'where_to_watch'                 => '4',
+	'where_to_watch_0_provider_name' => 'Criterion  & <Friends>',
+	'where_to_watch_0_access_type'   => 'stream',
+	'where_to_watch_0_url'           => 'https://example.test/criterion',
+	'where_to_watch_1_provider_name' => 'Apple TV',
+	'where_to_watch_1_access_type'   => 'rent',
+	'where_to_watch_1_url'           => '//tv.apple.com/movie/the-godfather',
+	'where_to_watch_2_provider_name' => 'Kanopy',
+	'where_to_watch_2_access_type'   => 'borrow',
+	'where_to_watch_2_url'           => 'www.kanopy.com/godfather',
+	'where_to_watch_3_provider_name' => 'Script',
+	'where_to_watch_3_access_type'   => 'buy',
+	'where_to_watch_3_url'           => 'javascript:alert(1)',
+);
+$legacy_before = serialize( $GLOBALS['lunara_entity_meta_test']['meta'][25] );
+$legacy_rows   = Lunara_Entity_Meta::get_rows( 25, 'where_to_watch' );
+lunara_entity_meta_same(
+	array(
+		array( 'provider_name' => 'Criterion  & <Friends>', 'access_type' => 'stream', 'url' => 'https://example.test/criterion' ),
+		array( 'provider_name' => 'Apple TV', 'access_type' => 'rent', 'url' => '//tv.apple.com/movie/the-godfather' ),
+		array( 'provider_name' => 'Kanopy', 'access_type' => '', 'url' => 'www.kanopy.com/godfather' ),
+		array( 'provider_name' => 'Script', 'access_type' => 'buy', 'url' => '' ),
+	),
+	$legacy_rows,
+	'Stored rows read as stored: a link with no scheme is kept, an unknown access type and a script link read as empty.'
+);
+lunara_entity_meta_same( $legacy_before, serialize( $GLOBALS['lunara_entity_meta_test']['meta'][25] ), 'Reading rows never writes.' );
+
+// Editing one cell writes that cell. Every other stored cell keeps its
+// stored value, also one that today's write rules would refuse.
+$edited_rows                     = $legacy_rows;
+$edited_rows[0]['provider_name'] = 'The Criterion Channel';
+lunara_entity_meta_true( Lunara_Entity_Meta::set_rows( 25, 'where_to_watch', $edited_rows ), 'Rows with older links must save.' );
+lunara_entity_meta_same( 'The Criterion Channel', get_post_meta( 25, 'where_to_watch_0_provider_name' ), 'The edited cell is stored.' );
+lunara_entity_meta_same( '//tv.apple.com/movie/the-godfather', get_post_meta( 25, 'where_to_watch_1_url' ), 'A stored protocol-relative link beside the edit is not erased.' );
+lunara_entity_meta_same( 'www.kanopy.com/godfather', get_post_meta( 25, 'where_to_watch_2_url' ), 'A stored link with no scheme beside the edit is not erased.' );
+lunara_entity_meta_same( $edited_rows, Lunara_Entity_Meta::get_rows( 25, 'where_to_watch' ), 'The edited rows read back.' );
+// A new link still has to be a web address.
+$edited_rows[1]['url'] = 'www.example.test/new';
+lunara_entity_meta_true( Lunara_Entity_Meta::set_rows( 25, 'where_to_watch', $edited_rows ), 'Rows with a refused new link still save.' );
+lunara_entity_meta_same( '', get_post_meta( 25, 'where_to_watch_1_url' ), 'A new link with no scheme is not stored.' );
+lunara_entity_meta_same( 'www.kanopy.com/godfather', get_post_meta( 25, 'where_to_watch_2_url' ), 'The stored link in the next row is still there.' );
+
 // 5. Registration: the sanitizer runs for every writer of a registered key.
 Lunara_Entity_Meta::init();
 lunara_entity_meta_same(

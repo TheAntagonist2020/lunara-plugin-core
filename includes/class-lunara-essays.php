@@ -51,6 +51,7 @@ final class Lunara_Essays {
             add_action( 'save_post_' . $post_type, array( __CLASS__, 'save' ), 10, 2 );
         }
         add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue_assets' ) );
+        add_action( 'admin_notices', array( __CLASS__, 'render_notice' ) );
     }
 
     /**
@@ -177,14 +178,21 @@ final class Lunara_Essays {
      * A module with an unknown layout is dropped. So is a module with no
      * content at all. The list is cut at twenty.
      *
-     * @param mixed $modules     Rows with "layout" plus sub-field values.
-     * @param bool  $filter_html Whether prose is filtered like post content
-     *                           for a user who may not post unfiltered HTML.
+     * A value that is already stored on the post, in a module of the same
+     * layout, is kept exactly as it is stored. Only a new or changed value
+     * is cleaned. So editing one module never rewrites the others, and an
+     * older value that today's rules would refuse is not erased.
+     *
+     * @param mixed                           $modules     Rows with "layout" plus sub-field values.
+     * @param bool                            $filter_html Whether prose is filtered like post content
+     *                                                     for a user who may not post unfiltered HTML.
+     * @param array<int,array<string,string>> $stored      Modules as get_modules() returns them.
      * @return array<int,array<string,string>>
      */
-    public static function sanitize_modules( $modules, $filter_html = true ) {
+    public static function sanitize_modules( $modules, $filter_html = true, $stored = array() ) {
         $layouts = self::layouts();
         $clean   = array();
+        $kept    = self::stored_values( $stored );
 
         foreach ( is_array( $modules ) ? $modules : array() as $module ) {
             if ( ! is_array( $module ) ) {
@@ -201,7 +209,10 @@ final class Lunara_Essays {
             $content = '';
             foreach ( $layouts[ $layout ]['sub_fields'] as $sub => $definition ) {
                 $value       = isset( $module[ $sub ] ) && is_scalar( $module[ $sub ] ) ? (string) $module[ $sub ] : '';
-                $row[ $sub ] = self::sanitize_cell( $value, $definition, $filter_html );
+                $known       = self::comparable( $value, $definition['type'] );
+                $row[ $sub ] = isset( $kept[ $layout ][ $sub ][ $known ] )
+                    ? $kept[ $layout ][ $sub ][ $known ]
+                    : self::sanitize_cell( $value, $definition, $filter_html );
                 if ( 'select' !== $definition['type'] ) {
                     $content .= trim( $row[ $sub ] );
                 }
@@ -218,6 +229,102 @@ final class Lunara_Essays {
         }
 
         return $clean;
+    }
+
+    /**
+     * The stored values of an essay, by layout and sub-field.
+     *
+     * @param mixed $stored Modules as get_modules() returns them.
+     * @return array<string,array<string,array<string,string>>> Layout => sub-field => comparable text => stored text.
+     */
+    private static function stored_values( $stored ) {
+        $layouts = self::layouts();
+        $values  = array();
+
+        foreach ( is_array( $stored ) ? $stored : array() as $module ) {
+            $layout = is_array( $module ) && isset( $module['layout'] ) ? (string) $module['layout'] : '';
+            if ( ! isset( $layouts[ $layout ] ) ) {
+                continue;
+            }
+            foreach ( $layouts[ $layout ]['sub_fields'] as $sub => $definition ) {
+                $value = isset( $module[ $sub ] ) && is_scalar( $module[ $sub ] ) ? (string) $module[ $sub ] : '';
+                if ( '' !== trim( $value ) ) {
+                    $values[ $layout ][ $sub ][ self::comparable( $value, $definition['type'] ) ] = $value;
+                }
+            }
+        }
+
+        return $values;
+    }
+
+    /**
+     * A value in the form a browser posts it back, for comparing.
+     *
+     * A browser sends the line breaks of a text area as CRLF and drops one
+     * leading line break. It drops every line break from a one-line input.
+     * None of that is an edit.
+     *
+     * @param string $value Stored or posted text.
+     * @param string $type  Sub-field type.
+     * @return string
+     */
+    private static function comparable( $value, $type ) {
+        $value = str_replace( array( "\r\n", "\r" ), "\n", (string) $value );
+        if ( in_array( $type, array( 'html', 'textarea' ), true ) ) {
+            return 0 === strpos( $value, "\n" ) ? substr( $value, 1 ) : $value;
+        }
+
+        return str_replace( "\n", '', $value );
+    }
+
+    /**
+     * The text the box shows for one stored value.
+     *
+     * @param string              $value      Stored value.
+     * @param array<string,mixed> $definition Sub-field definition.
+     * @return string
+     */
+    private static function shown_cell( $value, $definition ) {
+        if ( 'select' === $definition['type'] ) {
+            return isset( $definition['choices'][ $value ] ) ? $value : (string) $definition['default'];
+        }
+        if ( 'image' === $definition['type'] ) {
+            $id = abs( (int) $value );
+            return $id > 0 ? (string) $id : '';
+        }
+
+        return self::comparable( $value, $definition['type'] );
+    }
+
+    /**
+     * Whether the posted modules are the stored modules, as the box showed
+     * them. Then nothing was edited and nothing is written.
+     *
+     * @param array<int|string,mixed>         $submitted Unslashed posted modules.
+     * @param array<int,array<string,string>> $stored    Modules as get_modules() returns them.
+     * @return bool
+     */
+    private static function is_untouched( $submitted, $stored ) {
+        $submitted = array_values( $submitted );
+        if ( count( $submitted ) !== count( $stored ) ) {
+            return false;
+        }
+
+        $layouts = self::layouts();
+        foreach ( array_values( $stored ) as $index => $module ) {
+            $posted = $submitted[ $index ];
+            if ( ! is_array( $posted ) || ! isset( $posted['layout'] ) || ! is_scalar( $posted['layout'] ) || (string) $posted['layout'] !== $module['layout'] ) {
+                return false;
+            }
+            foreach ( $layouts[ $module['layout'] ]['sub_fields'] as $sub => $definition ) {
+                $value = isset( $posted[ $sub ] ) && is_scalar( $posted[ $sub ] ) ? (string) $posted[ $sub ] : '';
+                if ( self::comparable( $value, $definition['type'] ) !== self::shown_cell( $module[ $sub ], $definition ) ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -259,7 +366,8 @@ final class Lunara_Essays {
      *
      * Values of a module that no longer exists are deleted. So are values
      * left behind when the layout at a position changed. Nothing else on
-     * the post is touched.
+     * the post is touched. A value that is already stored keeps its stored
+     * text. See sanitize_modules().
      *
      * @param int   $post_id     Post ID.
      * @param mixed $modules     Rows with "layout" plus sub-field values.
@@ -272,7 +380,7 @@ final class Lunara_Essays {
             return false;
         }
 
-        $clean    = self::sanitize_modules( $modules, $filter_html );
+        $clean    = self::sanitize_modules( $modules, $filter_html, self::get_modules( $post_id ) );
         $layouts  = self::layouts();
         $previous = get_post_meta( $post_id, self::META_KEY, true );
         // An old count far above the cap is damaged data. Do not loop on it.
@@ -460,8 +568,10 @@ final class Lunara_Essays {
      *
      * Returns at once when the box nonce is absent. A programmatic
      * wp_update_post() fires save_post with no form, and must change
-     * nothing. An unchanged essay is not rewritten. An empty list deletes
-     * the module rows and nothing else.
+     * nothing. An essay that comes back as the box showed it is not
+     * cleaned and not rewritten. An empty list deletes the module rows and
+     * nothing else. The editor is told when an address or the whole essay
+     * could not be saved.
      *
      * @param int          $post_id Post ID.
      * @param WP_Post|null $post    Saved post.
@@ -503,34 +613,110 @@ final class Lunara_Essays {
             ? wp_unslash( $_POST[ self::FIELD_NAME ] )
             : array();
 
-        // Prose follows the post content rule: a user who may post
-        // unfiltered HTML keeps it, anyone else has it filtered.
-        $filter_html = ! current_user_can( 'unfiltered_html' );
-        $clean       = self::sanitize_modules( array_values( $raw ), $filter_html );
-
-        // A browser sends textarea line breaks as CRLF. That alone is not a
-        // change.
-        if ( self::without_line_endings( $clean ) === self::without_line_endings( self::get_modules( $post_id ) ) ) {
+        $stored = self::get_modules( $post_id );
+        if ( self::is_untouched( $raw, $stored ) ) {
             return;
         }
 
-        self::set_modules( $post_id, $clean, $filter_html );
+        // Prose follows the post content rule: a user who may post
+        // unfiltered HTML keeps it, anyone else has it filtered.
+        $filter_html = ! current_user_can( 'unfiltered_html' );
+        $clean       = self::sanitize_modules( array_values( $raw ), $filter_html, $stored );
+        $messages    = self::refused_addresses( $raw, $stored );
+
+        if ( $clean !== $stored && ! self::set_modules( $post_id, $clean, $filter_html ) ) {
+            $messages[] = __( 'The essay modules could not be saved. Update the post again.', 'lunara-core' );
+        }
+
+        if ( empty( $messages ) ) {
+            delete_transient( self::notice_key( $post_id ) );
+            return;
+        }
+
+        set_transient( self::notice_key( $post_id ), array_values( array_unique( $messages ) ), 300 );
     }
 
     /**
-     * The same modules with every line break written as "\n".
+     * Messages for typed addresses that were not saved.
      *
-     * @param array<int,array<string,string>> $modules Modules.
-     * @return array<int,array<string,string>>
+     * An address that is already stored is never refused.
+     *
+     * @param array<int|string,mixed>         $submitted Unslashed posted modules.
+     * @param array<int,array<string,string>> $stored    Modules as get_modules() returns them.
+     * @return array<int,string>
      */
-    private static function without_line_endings( $modules ) {
-        foreach ( $modules as $index => $module ) {
-            foreach ( $module as $sub => $value ) {
-                $modules[ $index ][ $sub ] = str_replace( array( "\r\n", "\r" ), "\n", (string) $value );
+    private static function refused_addresses( $submitted, $stored ) {
+        $layouts  = self::layouts();
+        $kept     = self::stored_values( $stored );
+        $messages = array();
+
+        foreach ( $submitted as $module ) {
+            $layout = is_array( $module ) && isset( $module['layout'] ) && is_scalar( $module['layout'] ) ? (string) $module['layout'] : '';
+            if ( ! isset( $layouts[ $layout ] ) ) {
+                continue;
+            }
+            foreach ( $layouts[ $layout ]['sub_fields'] as $sub => $definition ) {
+                if ( 'url' !== $definition['type'] || ! isset( $module[ $sub ] ) || ! is_scalar( $module[ $sub ] ) ) {
+                    continue;
+                }
+                $typed = (string) $module[ $sub ];
+                if ( '' === trim( $typed ) || isset( $kept[ $layout ][ $sub ][ self::comparable( $typed, 'url' ) ] ) ) {
+                    continue;
+                }
+                if ( '' === self::sanitize_cell( $typed, $definition, true ) ) {
+                    /* translators: 1: module name, 2: field label. */
+                    $messages[] = sprintf( __( '%1$s: the %2$s must start with https:// or http://. That address was not saved.', 'lunara-core' ), $layouts[ $layout ]['label'], $definition['label'] );
+                }
             }
         }
 
-        return $modules;
+        return $messages;
+    }
+
+    /**
+     * Tell the editor what the Essay Builder did not save.
+     */
+    public static function render_notice() {
+        if ( ! function_exists( 'get_current_screen' ) ) {
+            return;
+        }
+
+        $screen = get_current_screen();
+        if ( ! $screen || ! in_array( (string) $screen->post_type, self::post_types(), true ) || 'post' !== ( isset( $screen->base ) ? $screen->base : '' ) ) {
+            return;
+        }
+
+        $post_id = isset( $_GET['post'] ) && is_scalar( $_GET['post'] ) ? absint( wp_unslash( $_GET['post'] ) ) : 0;
+        if ( ! $post_id || ! current_user_can( 'edit_post', $post_id ) ) {
+            return;
+        }
+
+        $messages = get_transient( self::notice_key( $post_id ) );
+        if ( ! is_array( $messages ) || empty( $messages ) ) {
+            return;
+        }
+        delete_transient( self::notice_key( $post_id ) );
+
+        echo '<div class="notice notice-warning is-dismissible lunara-essay-notice">';
+        echo '<p><strong>' . esc_html__( 'Essay Builder: something was not saved.', 'lunara-core' ) . '</strong> ' . esc_html__( 'The rest of the post was saved.', 'lunara-core' ) . '</p>';
+        echo '<ul class="ul-disc">';
+        foreach ( $messages as $message ) {
+            if ( is_scalar( $message ) && '' !== trim( (string) $message ) ) {
+                echo '<li>' . esc_html( (string) $message ) . '</li>';
+            }
+        }
+        echo '</ul></div>';
+    }
+
+    /**
+     * Name of the short-lived notice for one post and the current user.
+     *
+     * @param int $post_id Post ID.
+     * @return string
+     */
+    private static function notice_key( $post_id ) {
+        $user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+        return 'lunara_essay_notice_' . absint( $post_id ) . '_' . $user_id;
     }
 
     /**

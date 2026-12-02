@@ -489,7 +489,7 @@ lunara_studio_assert_same( $clean, serialize( $GLOBALS['lunara_studio_test']['me
 lunara_studio_submit( 'not-an-array' );
 lunara_studio_assert_same( $clean, serialize( $GLOBALS['lunara_studio_test']['meta'] ), 'A malformed Studio submission must change nothing.' );
 
-// An authorized save writes the eight keys, sanitized, with reference rows.
+// An authorized save writes the fields the editor changed, sanitized, with reference rows.
 lunara_studio_submit(
     lunara_studio_fields(
         'incomplete',
@@ -504,8 +504,16 @@ lunara_studio_assert_same( '11', get_post_meta( 99, 'theme_echo_movie' ), 'A cho
 lunara_studio_assert_same( "It's a theme \\ reason.\nSecond line.", get_post_meta( 99, 'theme_echo_note' ), 'A reason keeps quotes, backslashes and line breaks, and loses markup.' );
 lunara_studio_assert_same( '', get_post_meta( 99, 'counter_program_movie' ), 'A post that is not a Film Dossier must never be stored as a pairing.' );
 lunara_studio_assert_same( '13', get_post_meta( 99, 'career_context_movie' ), 'A film value is reduced to its numeric ID.' );
+$written_fields = array( 'debrief_status', 'debrief_editor_note', 'theme_echo_movie', 'theme_echo_note', 'counter_program_note', 'career_context_movie' );
 foreach ( Lunara_Debrief_Contract::storage_fields() as $name => $definition ) {
-    lunara_studio_assert_same( $definition['key'], get_post_meta( 99, '_' . $name ), "The reference row of {$name} keeps its historical value." );
+    if ( in_array( $name, $written_fields, true ) ) {
+        lunara_studio_assert_same( $definition['key'], get_post_meta( 99, '_' . $name ), "The reference row of {$name} keeps its historical value." );
+    } else {
+        lunara_studio_assert_true(
+            ! array_key_exists( $name, $GLOBALS['lunara_studio_test']['meta'][99] ) && ! array_key_exists( '_' . $name, $GLOBALS['lunara_studio_test']['meta'][99] ),
+            "A field that still holds what the box showed gets no row: {$name}."
+        );
+    }
 }
 $record = Lunara_Debrief_Contract::record_from_review( 99 );
 lunara_studio_assert_same( 11, $record['pairings'][0]['film']['movie_id'], 'The public Debrief reader must see the saved film.' );
@@ -579,6 +587,91 @@ lunara_studio_submit( array( 'theme_echo_note' => 'This write fails.' ) );
 $GLOBALS['lunara_studio_test']['fail_meta_key'] = '';
 lunara_studio_assert_true( false !== strpos( implode( ' ', get_transient( 'lunara_debrief_held_99_7' )['messages'] ?? array() ), 'could not be saved' ), 'A failed write must be reported to the editor.' );
 delete_transient( 'lunara_debrief_held_99_7' );
+
+// An untouched Studio is not cleaned and not rewritten. The box is rendered
+// and its form is read the way a browser posts it: the selected option of a
+// select, and text area line breaks as CRLF.
+$GLOBALS['lunara_studio_test']['meta'][99] = array(
+    '_lunara_imdb_title_id' => 'tt0000010',
+    '_lunara_year'          => '2024',
+    'debrief_status'        => 'published',
+    'debrief_editor_note'   => "Runs < 90 minutes, a 50%deal.\nSecond line. ",
+    'theme_echo_movie'      => '11',
+    'theme_echo_note'       => 'I <3 this & that',
+    'counter_program_movie' => '12',
+    'counter_program_note'  => 'Tom &amp; Jerry <b>stay</b> as stored.',
+    'career_context_movie'  => '13',
+    'career_context_note'   => 'Career reason.',
+);
+$browser_form = static function () {
+    $form_xpath = lunara_studio_xpath( lunara_studio_render( 99 ) );
+    $form       = array();
+    foreach ( array_keys( Lunara_Debrief_Contract::storage_fields() ) as $name ) {
+        $input = 'lunara_debrief_studio[' . $name . ']';
+        $area  = $form_xpath->query( '//textarea[@name="' . $input . '"]' );
+        if ( $area->length ) {
+            $form[ $name ] = str_replace( "\n", "\r\n", str_replace( "\r\n", "\n", $area->item( 0 )->textContent ) );
+            continue;
+        }
+        $picked        = $form_xpath->query( '//select[@name="' . $input . '"]/option[@selected]' );
+        $first         = $form_xpath->query( '//select[@name="' . $input . '"]/option' );
+        $form[ $name ] = $picked->length ? $picked->item( 0 )->getAttribute( 'value' ) : $first->item( 0 )->getAttribute( 'value' );
+    }
+    return $form;
+};
+$untouched_form = $browser_form();
+lunara_studio_assert_same( "Runs < 90 minutes, a 50%deal.\r\nSecond line. ", $untouched_form['debrief_editor_note'], 'The fixture reads a text area the way a browser posts it.' );
+$stored_before = serialize( $GLOBALS['lunara_studio_test']['meta'] );
+lunara_studio_submit( $untouched_form );
+lunara_studio_assert_same( $stored_before, serialize( $GLOBALS['lunara_studio_test']['meta'] ), 'An untouched Studio save must leave every stored value as it is: a lone "<", "&", an entity, a percent sign, markup and a trailing space.' );
+lunara_studio_assert_same( false, get_transient( 'lunara_debrief_held_99_7' ), 'An untouched valid Studio needs no notice.' );
+
+// Editing one field writes that field and leaves the others as stored.
+$one_edit                        = $browser_form();
+$one_edit['career_context_note'] = 'A new career reason.';
+lunara_studio_submit( $one_edit );
+lunara_studio_assert_same( 'A new career reason.', get_post_meta( 99, 'career_context_note' ), 'The edited reason is stored.' );
+lunara_studio_assert_same( 'I <3 this & that', get_post_meta( 99, 'theme_echo_note' ), 'A reason beside the edited one keeps its stored text.' );
+lunara_studio_assert_same( "Runs < 90 minutes, a 50%deal.\nSecond line. ", get_post_meta( 99, 'debrief_editor_note' ), 'A note beside the edited reason keeps its stored text and line breaks.' );
+lunara_studio_assert_same( 'published', get_post_meta( 99, 'debrief_status' ), 'A valid Published Debrief stays Published after an edit.' );
+
+// A Published Debrief whose companion film is no longer public: an
+// untouched Studio keeps its status and the editor is warned. The theme
+// checks the Debrief again when it prints, so nothing invalid goes public.
+$GLOBALS['lunara_studio_test']['posts'][12]['post_status'] = 'draft';
+$stored_before = serialize( $GLOBALS['lunara_studio_test']['meta'] );
+lunara_studio_submit( $browser_form() );
+lunara_studio_assert_same( $stored_before, serialize( $GLOBALS['lunara_studio_test']['meta'] ), 'An untouched Studio must not be demoted or rewritten when a film stops being public.' );
+lunara_studio_assert_same( 'published', get_post_meta( 99, 'debrief_status' ), 'The stored Published status stays.' );
+$warning = get_transient( 'lunara_debrief_held_99_7' );
+lunara_studio_assert_same( false, $warning['held'] ?? null, 'The notice records that the status was not held.' );
+lunara_studio_assert_same( 1, count( $warning['messages'] ?? array() ), 'The warning names the film that is no longer public.' );
+ob_start();
+do_action( 'admin_notices' );
+$warning_html = ob_get_clean();
+lunara_studio_assert_true( false !== strpos( $warning_html, 'status was not changed' ), 'The warning must say the status was left alone.' );
+lunara_studio_assert_true( false === strpos( $warning_html, 'saved as Incomplete' ), 'The warning must not claim the Debrief was saved as Incomplete.' );
+
+// Once the editor changes the Studio in that state, the status is held.
+$edit_while_invalid                    = $browser_form();
+$edit_while_invalid['theme_echo_note'] = 'An edited reason.';
+lunara_studio_submit( $edit_while_invalid );
+lunara_studio_assert_same( 'incomplete', get_post_meta( 99, 'debrief_status' ), 'An edited Studio that fails validation is stored as Incomplete.' );
+lunara_studio_assert_same( 'An edited reason.', get_post_meta( 99, 'theme_echo_note' ), 'The edit of a held save is stored.' );
+lunara_studio_assert_same( true, get_transient( 'lunara_debrief_held_99_7' )['held'] ?? null, 'The notice records that the status was held.' );
+delete_transient( 'lunara_debrief_held_99_7' );
+$GLOBALS['lunara_studio_test']['posts'][12]['post_status'] = 'publish';
+
+// The form belongs to one Review. When code saves another Review in the
+// same request, that Review must not take the form's values.
+$GLOBALS['lunara_studio_test']['meta'][98] = array( 'theme_echo_movie' => '13', 'theme_echo_note' => 'Review 98 reason.' );
+$other_before = serialize( $GLOBALS['lunara_studio_test']['meta'][98] );
+lunara_studio_submit( lunara_studio_fields( 'incomplete', array( 11, 12, 0 ), array( 'Review 99 reason.', 'Counter.', '' ) ), array( 'post_ID' => '99' ), 98 );
+lunara_studio_assert_same( $other_before, serialize( $GLOBALS['lunara_studio_test']['meta'][98] ), 'A save of another Review in the same request must not take this form.' );
+lunara_studio_submit( lunara_studio_fields( 'incomplete', array( 11, 12, 0 ), array( 'Review 99 reason.', 'Counter.', '' ) ), array( 'post_ID' => array( '98' ) ), 98 );
+lunara_studio_assert_same( $other_before, serialize( $GLOBALS['lunara_studio_test']['meta'][98] ), 'A malformed post ID in the form must change nothing.' );
+unset( $GLOBALS['lunara_studio_test']['meta'][98] );
+$GLOBALS['lunara_studio_test']['meta'][99] = array( '_lunara_imdb_title_id' => 'tt0000010', '_lunara_year' => '2024' );
 
 // 5. Validation rules, by field.
 lunara_studio_assert_same( array(), lunara_studio_validate( 'incomplete', array(), array() ), 'Incomplete Debriefs must remain saveable.' );

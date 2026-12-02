@@ -37,6 +37,8 @@ $GLOBALS['lunara_box_test'] = array(
 	'found'      => array(),
 	'queries'    => array(),
 	'translations' => 0,
+	// A meta key whose next writes are lost, to test a failed write.
+	'fail_key'   => '',
 );
 
 // Field-plugin tripwire. CI runs each test twice: with the functions defined
@@ -102,6 +104,9 @@ function update_post_meta( $post_id, $key, $value ) {
 	$args      = $GLOBALS['lunara_box_test']['registered'][ $post_type ][ $key ] ?? array();
 	if ( isset( $args['sanitize_callback'] ) ) {
 		$value = call_user_func( $args['sanitize_callback'], $value, $key, 'post', $post_type );
+	}
+	if ( '' !== $GLOBALS['lunara_box_test']['fail_key'] && $key === $GLOBALS['lunara_box_test']['fail_key'] ) {
+		return false;
 	}
 	$GLOBALS['lunara_box_test']['writes'][]                 = array( 'update', $post_id, $key );
 	$GLOBALS['lunara_box_test']['meta'][ $post_id ][ $key ] = $value;

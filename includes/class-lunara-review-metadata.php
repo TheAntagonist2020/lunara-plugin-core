@@ -50,6 +50,23 @@ final class Lunara_Review_Metadata {
         return $field_key === $value || ( 'url' === $definition['type'] && 'http://' . $field_key === $value );
     }
 
+    /**
+     * Whether the text is an http or https address.
+     *
+     * filter_var() accepts ASCII only. An upload can have an accented file
+     * name, so the check runs on a copy with those bytes percent-encoded.
+     * The stored address keeps its own bytes.
+     */
+    private static function is_web_address( $value ) {
+        if ( ! is_string( $value ) || ! preg_match( '#^https?://#i', $value ) ) { return false; }
+        $ascii = preg_replace_callback( '/[^\x21-\x7E]/', array( __CLASS__, 'encode_byte' ), $value );
+        return is_string( $ascii ) && false !== filter_var( $ascii, FILTER_VALIDATE_URL );
+    }
+
+    private static function encode_byte( $match ) {
+        return rawurlencode( $match[0] );
+    }
+
     /** Convert the two historical stored shapes without ever casting an array to text. */
     private static function normalize( $value, $definition ) {
         if ( 'url' === $definition['type'] ) {
@@ -64,14 +81,14 @@ final class Lunara_Review_Metadata {
             $value = trim( (string) $value );
             if ( '' === $value ) { return ''; }
             $value = esc_url_raw( $value );
-            return preg_match( '#^https?://#i', $value ) && filter_var( $value, FILTER_VALIDATE_URL ) ? $value : null;
+            return self::is_web_address( $value ) ? $value : null;
         }
         if ( 'textarea' === $definition['type'] && is_array( $value ) ) {
             if ( array_diff( array_keys( $value ), array( 'title', 'url', 'target' ) ) ) { return null; }
             foreach ( $value as $part ) { if ( ! is_scalar( $part ) ) { return null; } }
             $title = sanitize_text_field( $value['title'] ?? '' );
             $url = esc_url_raw( $value['url'] ?? '' );
-            if ( '' !== $url && ( ! preg_match( '#^https?://#i', $url ) || ! filter_var( $url, FILTER_VALIDATE_URL ) ) ) { return null; }
+            if ( '' !== $url && ! self::is_web_address( $url ) ) { return null; }
             return '' !== $title && '' !== $url ? $title . ' | ' . $url : $title . $url;
         }
         return is_scalar( $value ) ? (string) $value : null;
@@ -102,6 +119,17 @@ final class Lunara_Review_Metadata {
             if ( self::is_old_reference( $raw, $field_key, $definition ) && ! is_scalar( get_post_meta( $post_id, $definition['name'], true ) ) ) { return false; }
         }
         return '' === trim( self::read( $post_id, $key ) );
+    }
+
+    /**
+     * Whether a posted form value is empty and the field already reads as empty.
+     *
+     * Such a field was not edited. Writing it would record a deliberate clear,
+     * and an importer never fills a field that was cleared on purpose.
+     * Emptying a field that holds a value is still a clear.
+     */
+    public static function is_unedited_empty( $post_id, $key, $posted ) {
+        return is_scalar( $posted ) && '' === trim( (string) $posted ) && '' === trim( self::read( $post_id, $key ) );
     }
 
     /** Store the value and its separate marker row, then read both back. */

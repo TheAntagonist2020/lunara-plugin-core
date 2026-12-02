@@ -457,6 +457,19 @@ final class Lunara_Review_Draft_Import_Admin {
     }
 
     /**
+     * Whether the harvest is inside its own wp_update_post() call.
+     *
+     * That call fires save_post_review again with the editor form still in
+     * the request. A form handler asks this and returns, so it does not
+     * write the older form values over the fields the harvest just filled.
+     *
+     * @return bool
+     */
+    public static function is_harvesting() {
+        return self::$harvesting_embedded_debrief;
+    }
+
+    /**
      * Harvest a pasted inline Debrief from Classic Editor saves.
      *
      * The full importer remains the safest path for new drafts. This hook is

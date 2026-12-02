@@ -394,13 +394,20 @@ final class Lunara_Entity_Meta {
     /**
      * Clean a row list. A row with no values is dropped.
      *
-     * @param mixed               $rows       Raw rows.
-     * @param array<string,mixed> $definition Row-list definition.
+     * A cell that already sits in the stored rows, in the same column, is
+     * kept exactly as it is stored. Only a new or changed cell is cleaned.
+     * So a save that edits one cell never rewrites the cells beside it, and
+     * an older value that today's rules would refuse is not erased.
+     *
+     * @param mixed                           $rows       Raw rows.
+     * @param array<string,mixed>             $definition Row-list definition.
+     * @param array<int,array<string,string>> $stored     Rows as read_rows() returns them.
      * @return array<int,array<string,string>>
      */
-    public static function sanitize_rows( $rows, $definition ) {
+    public static function sanitize_rows( $rows, $definition, $stored = array() ) {
         $sub_fields = isset( $definition['sub_fields'] ) && is_array( $definition['sub_fields'] ) ? $definition['sub_fields'] : array();
         $clean      = array();
+        $kept       = self::stored_cells( $stored );
 
         foreach ( is_array( $rows ) ? $rows : array() as $row ) {
             if ( ! is_array( $row ) ) {
@@ -408,10 +415,15 @@ final class Lunara_Entity_Meta {
             }
             $clean_row = array();
             foreach ( $sub_fields as $sub => $sub_definition ) {
-                $cell              = self::sanitize_value( isset( $row[ $sub ] ) ? $row[ $sub ] : '', $sub_definition );
+                $raw = isset( $row[ $sub ] ) ? $row[ $sub ] : '';
+                if ( is_string( $raw ) && '' !== $raw && isset( $kept[ $sub ][ $raw ] ) ) {
+                    $clean_row[ $sub ] = $raw;
+                    continue;
+                }
+                $cell              = self::sanitize_value( $raw, $sub_definition );
                 $clean_row[ $sub ] = is_scalar( $cell ) ? (string) $cell : '';
             }
-            if ( '' !== implode( '', $clean_row ) ) {
+            if ( '' !== trim( implode( '', $clean_row ) ) ) {
                 $clean[] = $clean_row;
             }
             if ( count( $clean ) >= self::MAX_ROWS ) {
@@ -420,6 +432,55 @@ final class Lunara_Entity_Meta {
         }
 
         return $clean;
+    }
+
+    /**
+     * The stored cell values of a row list, by column.
+     *
+     * @param mixed $stored Rows as read_rows() returns them.
+     * @return array<string,array<string,bool>> Column => value => true.
+     */
+    private static function stored_cells( $stored ) {
+        $cells = array();
+        foreach ( is_array( $stored ) ? $stored : array() as $row ) {
+            foreach ( is_array( $row ) ? $row : array() as $sub => $value ) {
+                if ( is_string( $value ) && '' !== trim( $value ) ) {
+                    $cells[ $sub ][ $value ] = true;
+                }
+            }
+        }
+
+        return $cells;
+    }
+
+    /**
+     * One stored cell, as a reader gets it.
+     *
+     * Stored text is returned as stored. The caller escapes it. A link is
+     * returned as stored too, also when it has no scheme ("//host/path" or
+     * "www.host/path"), because an older field accepted those. Only a link
+     * with a scheme other than http or https reads as empty. A select reads
+     * as empty when it holds an unknown value.
+     *
+     * @param mixed               $raw        Stored cell.
+     * @param array<string,mixed> $definition Sub-field definition.
+     * @return string
+     */
+    private static function read_cell( $raw, $definition ) {
+        $value = is_scalar( $raw ) && ! is_bool( $raw ) ? (string) $raw : '';
+        $type  = isset( $definition['type'] ) ? $definition['type'] : 'text';
+
+        if ( 'select' === $type ) {
+            return isset( $definition['choices'][ $value ] ) ? $value : '';
+        }
+        if ( 'url' === $type ) {
+            $link = trim( $value );
+            if ( preg_match( '#^[a-z][a-z0-9+.\-]*:#i', $link ) && ! preg_match( '#^https?://#i', $link ) ) {
+                return '';
+            }
+        }
+
+        return $value;
     }
 
     /**
@@ -479,6 +540,8 @@ final class Lunara_Entity_Meta {
      *
      * Reads the stored count and the parent_{i}_{sub} rows. Also reads a
      * plain array of rows in the parent key. A row with no values is skipped.
+     * Cells come back as stored, so the caller escapes them: esc_html() for
+     * text and esc_url() for a link.
      *
      * @param int    $post_id Post ID.
      * @param string $name    Field name, for example "where_to_watch".
@@ -526,7 +589,8 @@ final class Lunara_Entity_Meta {
     /**
      * Write a row list in the count-plus-rows shape and read it back.
      *
-     * Rows that no longer exist are deleted, with their reference rows.
+     * Rows that no longer exist are deleted, with their reference rows. A
+     * cell that is already stored keeps its stored value. See sanitize_rows().
      *
      * @param int    $post_id Post ID.
      * @param string $name    Field name.
@@ -743,21 +807,39 @@ final class Lunara_Entity_Meta {
      * @return array<int,array<string,string>>
      */
     private static function read_rows( $post_id, $name, $definition ) {
-        $raw = get_post_meta( $post_id, $name, true );
-        if ( is_array( $raw ) ) {
-            return self::sanitize_rows( $raw, $definition );
-        }
-
+        $raw  = get_post_meta( $post_id, $name, true );
         $rows = array();
-        for ( $index = 0; $index < self::stored_count( $raw ); $index++ ) {
-            $row = array();
-            foreach ( array_keys( $definition['sub_fields'] ) as $sub ) {
-                $row[ $sub ] = get_post_meta( $post_id, $name . '_' . $index . '_' . $sub, true );
+
+        if ( is_array( $raw ) ) {
+            foreach ( $raw as $row ) {
+                if ( is_array( $row ) && count( $rows ) < self::MAX_ROWS ) {
+                    $rows[] = $row;
+                }
             }
-            $rows[] = $row;
+        } else {
+            for ( $index = 0; $index < self::stored_count( $raw ); $index++ ) {
+                $row = array();
+                foreach ( array_keys( $definition['sub_fields'] ) as $sub ) {
+                    $row[ $sub ] = get_post_meta( $post_id, $name . '_' . $index . '_' . $sub, true );
+                }
+                $rows[] = $row;
+            }
         }
 
-        return self::sanitize_rows( $rows, $definition );
+        // Reading does not clean. A stored cell is never dropped because
+        // today's write rules would refuse it.
+        $read = array();
+        foreach ( $rows as $row ) {
+            $cells = array();
+            foreach ( $definition['sub_fields'] as $sub => $sub_definition ) {
+                $cells[ $sub ] = self::read_cell( isset( $row[ $sub ] ) ? $row[ $sub ] : '', $sub_definition );
+            }
+            if ( '' !== trim( implode( '', $cells ) ) ) {
+                $read[] = $cells;
+            }
+        }
+
+        return $read;
     }
 
     /**
@@ -770,7 +852,7 @@ final class Lunara_Entity_Meta {
      * @return bool
      */
     private static function write_rows( $post_id, $name, $definition, $rows ) {
-        $clean     = self::sanitize_rows( $rows, $definition );
+        $clean     = self::sanitize_rows( $rows, $definition, self::read_rows( $post_id, $name, $definition ) );
         $previous  = get_post_meta( $post_id, $name, true );
         $old_count = is_array( $previous ) ? 0 : self::stored_count( $previous );
         $subs      = array_keys( $definition['sub_fields'] );

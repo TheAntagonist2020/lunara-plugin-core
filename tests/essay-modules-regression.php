@@ -327,6 +327,81 @@ lunara_essay_save( 1073, $form );
 lunara_box_same( array(), lunara_box_writes(), 'An empty box on a post with no essay writes nothing.' );
 lunara_box_same( array(), lunara_essay_meta( 1073 ), 'A post with no essay gains no rows.' );
 
+// 8b. Older data that today's rules would refuse. Journal 76 has a video
+// address with no scheme, prose and a caption the text cleaner would change,
+// and a module with nothing in it. The user here may not post unfiltered
+// HTML, so every new value would be cleaned.
+$GLOBALS['lunara_box_test']['post_types'][76]            = 'journal';
+$GLOBALS['lunara_box_test']['caps']['unfiltered_html']   = false;
+$GLOBALS['lunara_box_test']['meta'][76]                  = array(
+	'essay_modules'               => array( 'prose', 'video_spread', 'prose', 'pullquote', 'prose' ),
+	'essay_modules_0_text'        => "\nFast & loose <3 <script>stored()</script>",
+	'essay_modules_1_video'       => 'youtu.be/dQw4w9WgXcQ',
+	'essay_modules_1_note'        => '',
+	'essay_modules_2_text'        => '',
+	'essay_modules_3_quote'       => "Runs < 90 minutes, a 50%deal.\nSecond line. ",
+	'essay_modules_3_attribution' => 'Tom  &amp; Jerry',
+	'essay_modules_4_text'        => 'Last passage.',
+);
+$form   = lunara_essay_form( 76 );
+$before = lunara_essay_meta( 76 );
+lunara_box_same( 'youtu.be/dQw4w9WgXcQ', $form['lunara_essay_modules'][1]['video'], 'A stored address with no scheme is shown, not blanked.' );
+lunara_essay_save( 76, $form );
+lunara_box_same( array(), lunara_box_writes(), 'An untouched essay with older data writes nothing.' );
+lunara_box_same( $before, lunara_essay_meta( 76 ), 'An untouched essay with older data keeps every module, in place.' );
+lunara_box_true( ! isset( $GLOBALS['lunara_box_test']['transients']['lunara_essay_notice_76_7'] ), 'An untouched essay leaves no notice.' );
+
+// Editing the last passage writes that passage. The modules before it keep
+// their stored text, and the video module is not dropped.
+$form                                    = lunara_essay_form( 76 );
+$form['lunara_essay_modules'][4]['text'] = 'Last passage, edited.';
+lunara_essay_save( 76, $form );
+$after = lunara_essay_stored_shape( 76 );
+lunara_box_same( array( 'prose', 'video_spread', 'pullquote', 'prose' ), array_column( $after, 'layout' ), 'An edit keeps the video module. Only the module that was already empty is dropped.' );
+lunara_box_same( "\nFast & loose <3 <script>stored()</script>", $after[0]['text'], 'Stored prose beside the edit keeps its stored text.' );
+lunara_box_same( 'youtu.be/dQw4w9WgXcQ', $after[1]['video'], 'The stored address with no scheme is still there.' );
+lunara_box_same( "Runs < 90 minutes, a 50%deal.\nSecond line. ", $after[2]['quote'], 'A stored quote beside the edit keeps its text and line breaks.' );
+lunara_box_same( 'Tom  &amp; Jerry', $after[2]['attribution'], 'A stored attribution beside the edit keeps its text.' );
+lunara_box_same( 'Last passage, edited.', $after[3]['text'], 'The edited passage is stored.' );
+lunara_box_true( ! isset( $GLOBALS['lunara_box_test']['transients']['lunara_essay_notice_76_7'] ), 'A clean edit leaves no notice.' );
+
+// A newly typed address with no scheme is not saved, and the editor is told.
+$form                                     = lunara_essay_form( 76 );
+$form['lunara_essay_modules'][1]['video'] = 'vimeo.com/123';
+$form['lunara_essay_modules'][1]['note']  = 'A note keeps the module.';
+$form['lunara_essay_modules']['n9']       = array( 'layout' => 'prose', 'text' => 'New <script>typed()</script>passage.' );
+lunara_essay_save( 76, $form );
+$after = lunara_essay_stored_shape( 76 );
+lunara_box_same( '', $after[1]['video'], 'A typed address with no scheme is not stored.' );
+lunara_box_same( 'A note keeps the module.', $after[1]['note'], 'The rest of that module is stored.' );
+lunara_box_same( 'New passage.', $after[4]['text'], 'New prose is still filtered for this user.' );
+lunara_box_same( "\nFast & loose <3 <script>stored()</script>", $after[0]['text'], 'Stored prose is not filtered again by another edit.' );
+$notice = $GLOBALS['lunara_box_test']['transients']['lunara_essay_notice_76_7'] ?? array();
+lunara_box_same( 1, count( $notice ), 'The refused address leaves one message.' );
+lunara_box_true( false !== strpos( (string) ( $notice[0] ?? '' ), 'https://' ), 'The message says what an address must start with.' );
+
+// The notice is shown once, on the edit screen of that post type.
+$GLOBALS['lunara_box_test']['screen'] = (object) array( 'post_type' => 'movie', 'base' => 'post' );
+$_GET                                 = array( 'post' => '76' );
+lunara_box_same( '', lunara_box_render( function () { Lunara_Essays::render_notice(); }, null ), 'Another edit screen does not show the essay notice.' );
+$GLOBALS['lunara_box_test']['screen'] = (object) array( 'post_type' => 'journal', 'base' => 'post' );
+$notice_html                          = lunara_box_render( function () { Lunara_Essays::render_notice(); }, null );
+lunara_box_same( 1, ( new DOMXPath( lunara_box_dom( $notice_html ) ) )->query( '//li' )->length, 'The edit screen lists the refused address.' );
+lunara_box_same( '', lunara_box_render( function () { Lunara_Essays::render_notice(); }, null ), 'The notice is shown once.' );
+$_GET = array();
+
+// A write that does not read back is reported to the editor.
+$form                                    = lunara_essay_form( 76 );
+$form['lunara_essay_modules'][0]['text'] = 'This write fails.';
+$GLOBALS['lunara_box_test']['fail_key']  = 'essay_modules_0_text';
+lunara_essay_save( 76, $form );
+$GLOBALS['lunara_box_test']['fail_key'] = '';
+$notice                                 = $GLOBALS['lunara_box_test']['transients']['lunara_essay_notice_76_7'] ?? array();
+lunara_box_same( 1, count( $notice ), 'A failed essay write leaves one message.' );
+lunara_box_true( false !== strpos( (string) ( $notice[0] ?? '' ), 'could not be saved' ), 'The message says the essay could not be saved.' );
+unset( $GLOBALS['lunara_box_test']['transients']['lunara_essay_notice_76_7'] );
+$GLOBALS['lunara_box_test']['caps'] = array();
+
 // 9. Assets load only on the three edit screens.
 function lunara_essay_enqueued( $hook, $post_type ) {
 	$GLOBALS['lunara_box_test']['enqueued'] = array();

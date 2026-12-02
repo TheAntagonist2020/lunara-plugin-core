@@ -458,6 +458,101 @@ $form = lunara_entity_admin_form( 41 );
 lunara_entity_admin_save( 41, $form );
 lunara_box_same( array(), lunara_box_writes(), 'A new, untouched entry writes nothing, not even an empty flag.' );
 
+// 11b. Older data that today's rules would refuse. An untouched save leaves
+// every row as it is and tells the editor nothing, because nothing was
+// edited. Film 27 has text the text cleaner would change, a backdrop whose
+// attachment is gone, a link that is not a web address and table links with
+// no scheme. Ledger Entry 42 links a film and a person that no longer exist.
+$GLOBALS['lunara_box_test']['post_types'][27] = 'movie';
+$GLOBALS['lunara_box_test']['post_types'][42] = 'ledger_entry';
+$GLOBALS['lunara_box_test']['meta'][27]       = array(
+	'original_title'                 => 'Léon & "Friends": 8½ <3',
+	'genres'                         => 'Crime,  Drama',
+	'release_year'                   => '1994',
+	'backdrop_image'                 => '555',
+	'tmdb_backdrop_url'              => 'image.example.test/old.jpg',
+	'where_to_watch'                 => '3',
+	'where_to_watch_0_provider_name' => 'Criterion Channel',
+	'where_to_watch_0_access_type'   => 'stream',
+	'where_to_watch_0_url'           => 'https://example.test/criterion',
+	'where_to_watch_1_provider_name' => 'Apple TV',
+	'where_to_watch_1_access_type'   => 'rent',
+	'where_to_watch_1_url'           => '//tv.apple.com/movie/leon',
+	'where_to_watch_2_provider_name' => 'Kanopy',
+	'where_to_watch_2_access_type'   => 'stream',
+	'where_to_watch_2_url'           => 'www.kanopy.com/leon',
+);
+$GLOBALS['lunara_box_test']['meta'][42]       = array(
+	'movie'    => '777',
+	'person'   => '888',
+	'category' => 'Best  Director',
+);
+
+$form = lunara_entity_admin_form( 27 );
+lunara_box_same( 'Léon & "Friends": 8½ <3', $form['lunara_entity']['original_title'], 'Stored text is shown as stored.' );
+lunara_box_same( '//tv.apple.com/movie/leon', $form['lunara_entity']['where_to_watch'][1]['url'], 'A stored link with no scheme is shown, not blanked.' );
+lunara_box_same( 'www.kanopy.com/leon', $form['lunara_entity']['where_to_watch'][2]['url'], 'A stored bare host link is shown, not blanked.' );
+$before = lunara_entity_admin_meta( 27 );
+lunara_entity_admin_save( 27, $form );
+lunara_box_same( array(), lunara_box_writes(), 'An untouched save of older data writes nothing.' );
+lunara_box_same( $before, lunara_entity_admin_meta( 27 ), 'An untouched save of older data leaves every row as it was.' );
+lunara_box_true( ! isset( $GLOBALS['lunara_box_test']['transients']['lunara_entity_notice_27_7'] ), 'An untouched save refuses nothing, so it leaves no notice.' );
+
+$form   = lunara_entity_admin_form( 42 );
+$before = lunara_entity_admin_meta( 42 );
+lunara_entity_admin_save( 42, $form );
+lunara_box_same( array(), lunara_box_writes(), 'An untouched Ledger Entry with stale links writes nothing.' );
+lunara_box_same( $before, lunara_entity_admin_meta( 42 ), 'Its stale links stay for the editor to fix.' );
+lunara_box_true( ! isset( $GLOBALS['lunara_box_test']['transients']['lunara_entity_notice_42_7'] ), 'It leaves no notice either.' );
+
+// Renaming one provider writes that one cell. The links beside it stay.
+$form                                                       = lunara_entity_admin_form( 27 );
+$form['lunara_entity']['where_to_watch'][0]['provider_name'] = 'The Criterion Channel';
+lunara_entity_admin_save( 27, $form );
+lunara_box_same( 'The Criterion Channel', get_post_meta( 27, 'where_to_watch_0_provider_name' ), 'The renamed provider is stored.' );
+lunara_box_same( '//tv.apple.com/movie/leon', get_post_meta( 27, 'where_to_watch_1_url' ), 'Editing one row does not erase a stored link with no scheme in another row.' );
+lunara_box_same( 'www.kanopy.com/leon', get_post_meta( 27, 'where_to_watch_2_url' ), 'Editing one row does not erase a stored bare host link in another row.' );
+lunara_box_same( 'Léon & "Friends": 8½ <3', get_post_meta( 27, 'original_title' ), 'A text field beside the edit keeps its stored text.' );
+lunara_box_same( 'Crime,  Drama', get_post_meta( 27, 'genres' ), 'Another text field beside the edit keeps its stored text.' );
+lunara_box_same( '555', get_post_meta( 27, 'backdrop_image' ), 'The stale backdrop ID stays until the editor changes it.' );
+lunara_box_true( ! isset( $GLOBALS['lunara_box_test']['transients']['lunara_entity_notice_27_7'] ), 'A clean table edit leaves no notice.' );
+
+// A newly typed link with no scheme is not saved, and the editor is told.
+$form                                             = lunara_entity_admin_form( 27 );
+$form['lunara_entity']['where_to_watch'][0]['url'] = 'www.criterion.com/leon';
+lunara_entity_admin_save( 27, $form );
+lunara_box_same( '', get_post_meta( 27, 'where_to_watch_0_url' ), 'A typed link with no scheme is not stored.' );
+lunara_box_same( 'www.kanopy.com/leon', get_post_meta( 27, 'where_to_watch_2_url' ), 'The older link in another row is still there.' );
+$notice = $GLOBALS['lunara_box_test']['transients']['lunara_entity_notice_27_7'] ?? array();
+lunara_box_same( 1, count( $notice ), 'The refused link leaves one message.' );
+lunara_box_true( false !== strpos( (string) ( $notice[0] ?? '' ), 'https://' ), 'The message says what a link must start with.' );
+
+// A changed field is still checked. The stale backdrop is refused once the editor types another bad ID.
+$form                                    = lunara_entity_admin_form( 27 );
+$form['lunara_entity']['backdrop_image'] = '556';
+lunara_entity_admin_save( 27, $form );
+lunara_box_same( '555', get_post_meta( 27, 'backdrop_image' ), 'A changed backdrop that is not an image is refused and the old value stays.' );
+lunara_box_same( 1, count( $GLOBALS['lunara_box_test']['transients']['lunara_entity_notice_27_7'] ?? array() ), 'The refused change leaves one message.' );
+
+// The box markup parses cleanly: no stray quote and no broken attribute.
+// An unknown tag (the <template> element) is the one thing this parser
+// reports for valid markup, so that code is left out.
+$table_html = lunara_box_render( array( 'Lunara_Entity_Admin', 'render_meta_box' ), lunara_box_post( 27 ) );
+libxml_use_internal_errors( true );
+libxml_clear_errors();
+$table_document = new DOMDocument();
+$table_document->loadHTML( '<?xml encoding="utf-8"?><html><body>' . $table_html . '</body></html>' );
+$markup_errors = array();
+foreach ( libxml_get_errors() as $markup_error ) {
+	if ( 801 !== (int) $markup_error->code ) {
+		$markup_errors[] = trim( $markup_error->message ) . ' (line ' . $markup_error->line . ')';
+	}
+}
+libxml_clear_errors();
+lunara_box_same( array(), $markup_errors, 'The Film Dossier box markup has no parse error.' );
+$table_node = ( new DOMXPath( $table_document ) )->query( '//div[@data-lunara-rows]' )->item( 0 );
+lunara_box_same( (string) Lunara_Entity_Meta::MAX_ROWS, $table_node->getAttribute( 'data-max' ), 'The row limit reaches the script.' );
+
 // 12. Assets load only on the three edit screens.
 function lunara_entity_admin_enqueued( $hook, $post_type ) {
 	$GLOBALS['lunara_box_test']['enqueued'] = array();

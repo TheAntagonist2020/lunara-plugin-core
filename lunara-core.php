@@ -570,8 +570,19 @@ final class Lunara_Core {
             return;
         }
 
+        // Review Intake strips a pasted inline Debrief with its own
+        // wp_update_post(). That fires this hook a second time with the same
+        // form. The form was handled already, and its values are older than
+        // the fields the harvest has just filled.
+        if ( class_exists( 'Lunara_Review_Draft_Import_Admin', false ) && Lunara_Review_Draft_Import_Admin::is_harvesting() ) {
+            return;
+        }
+
+        // An empty input over a field that already reads as empty is not an
+        // edit. It is not written, so it is not recorded as a deliberate
+        // clear and Review Intake can still fill the field.
         foreach ( array( 'lunara_score', 'lunara_year', 'lunara_imdb_title_id', 'lunara_where', 'lunara_theme_echo', 'lunara_counter_program' ) as $field ) {
-            if ( isset( $_POST[ $field ] ) && is_scalar( $_POST[ $field ] ) ) {
+            if ( isset( $_POST[ $field ] ) && is_scalar( $_POST[ $field ] ) && ! Lunara_Review_Metadata::is_unedited_empty( $post_id, '_' . $field, wp_unslash( $_POST[ $field ] ) ) ) {
                 Lunara_Review_Metadata::write( $post_id, '_' . $field, wp_unslash( $_POST[ $field ] ) );
             }
         }
@@ -605,7 +616,9 @@ final class Lunara_Core {
 
         if ( isset( $_POST['lunara_career_context'] ) && is_scalar( $_POST['lunara_career_context'] ) ) {
             $career_context = sanitize_text_field( wp_unslash( $_POST['lunara_career_context'] ) );
-            if ( Lunara_Review_Metadata::write( $post_id, '_lunara_career_context', $career_context ) ) {
+            if ( ! Lunara_Review_Metadata::is_unedited_empty( $post_id, '_lunara_career_context', $career_context )
+                && Lunara_Review_Metadata::write( $post_id, '_lunara_career_context', $career_context )
+            ) {
                 delete_post_meta( $post_id, '_lunara_craft_mirror' );
             }
         } elseif ( isset( $_POST['lunara_craft_mirror'] ) ) {
@@ -669,6 +682,12 @@ final class Lunara_Core {
         }
 
         if ( ! current_user_can( 'edit_post', $post_id ) ) {
+            return;
+        }
+
+        // The second save Review Intake makes to strip a pasted inline
+        // Debrief. See save_debrief_meta().
+        if ( class_exists( 'Lunara_Review_Draft_Import_Admin', false ) && Lunara_Review_Draft_Import_Admin::is_harvesting() ) {
             return;
         }
 

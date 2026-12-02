@@ -13,6 +13,10 @@
  * - A field is written only when its value changed. Most of this data is
  *   written by the Oscars Ledger graph builder, and an untouched save must
  *   leave it alone.
+ * - A field that comes back exactly as the box showed it was not edited. It
+ *   is not cleaned, not checked and not written, so an older value that
+ *   today's rules would refuse stays as it is and raises no warning.
+ * - In the row table, a cell that is already stored keeps its stored value.
  * - An empty row table deletes the rows it owned and nothing else.
  *
  * These screens are private admin UI.
@@ -291,12 +295,10 @@ final class Lunara_Entity_Admin {
      * @param mixed  $value Stored value.
      */
     private static function render_scalar_input( $id, $input, $type, $value ) {
-        $value = is_scalar( $value ) ? (string) $value : '';
+        $value = self::shown_value( $type, $value );
         $attrs = ' type="text" class="regular-text"';
 
         if ( 'ymd' === $type ) {
-            // Stored as Ymd. A date input speaks Y-m-d.
-            $value = preg_match( '/^(\d{4})(\d{2})(\d{2})$/', $value, $parts ) ? $parts[1] . '-' . $parts[2] . '-' . $parts[3] : '';
             $attrs = ' type="date"';
         } elseif ( 'number' === $type ) {
             $attrs = ' type="text" class="small-text" inputmode="numeric"';
@@ -305,6 +307,52 @@ final class Lunara_Entity_Admin {
         }
 
         echo '<input' . $attrs . ' id="' . esc_attr( $id ) . '" name="' . esc_attr( $input ) . '" value="' . esc_attr( $value ) . '" autocomplete="off">';
+    }
+
+    /**
+     * The text the box puts in the input of a one-value field.
+     *
+     * The save handler compares a posted value with this text to tell an
+     * edited field from an untouched one.
+     *
+     * @param string $type  Field type.
+     * @param mixed  $value Value from Lunara_Entity_Meta::read_typed().
+     * @return string
+     */
+    private static function shown_value( $type, $value ) {
+        if ( 'bool' === $type ) {
+            return $value ? '1' : '0';
+        }
+        if ( 'id' === $type ) {
+            $id = is_scalar( $value ) ? absint( $value ) : 0;
+            return $id ? (string) $id : '';
+        }
+
+        $value = is_scalar( $value ) ? (string) $value : '';
+        if ( 'ymd' === $type ) {
+            // Stored as Ymd. A date input speaks Y-m-d.
+            return preg_match( '/^(\d{4})(\d{2})(\d{2})$/', $value, $parts ) ? $parts[1] . '-' . $parts[2] . '-' . $parts[3] : '';
+        }
+
+        return $value;
+    }
+
+    /**
+     * Whether a posted value is the text the box showed.
+     *
+     * A browser drops line breaks from a one-line input, so they do not
+     * count as an edit.
+     *
+     * @param mixed  $submitted Posted value.
+     * @param string $shown     Text from shown_value().
+     * @return bool
+     */
+    private static function is_untouched( $submitted, $shown ) {
+        if ( ! is_scalar( $submitted ) ) {
+            return false;
+        }
+
+        return str_replace( array( "\r", "\n" ), '', (string) $submitted ) === str_replace( array( "\r", "\n" ), '', $shown );
     }
 
     /**
@@ -436,7 +484,7 @@ final class Lunara_Entity_Admin {
         $rows   = array_values( $rows );
         $rows[] = array();
 
-        echo '<div class="lunara-meta-rows" data-lunara-rows data-next-index="' . esc_attr( count( $rows ) ) . '" data-max="' . esc_attr( Lunara_Entity_Meta::MAX_ROWS ) . '"">';
+        echo '<div class="lunara-meta-rows" data-lunara-rows data-next-index="' . esc_attr( count( $rows ) ) . '" data-max="' . esc_attr( Lunara_Entity_Meta::MAX_ROWS ) . '">';
         echo '<span class="lunara-meta-label" id="' . esc_attr( $id . '-label' ) . '">' . esc_html( $label ) . '</span>';
         echo '<table class="widefat striped" aria-labelledby="' . esc_attr( $id . '-label' ) . '"><thead><tr>';
         foreach ( $subs as $sub_definition ) {
@@ -701,13 +749,7 @@ final class Lunara_Entity_Admin {
         $submitted = $posted ? $raw[ $name ] : self::blank_value( $definition );
 
         if ( 'rows' === $type ) {
-            $clean = Lunara_Entity_Meta::sanitize_rows( is_array( $submitted ) ? $submitted : array(), $definition );
-            if ( $clean === Lunara_Entity_Meta::get_rows( $post_id, $name ) ) {
-                return '';
-            }
-
-            /* translators: %s: field label. */
-            return Lunara_Entity_Meta::set_rows( $post_id, $name, $clean ) ? '' : sprintf( __( '%s could not be saved. Update the post again.', 'lunara-core' ), $label );
+            return self::save_rows( $post_id, $name, $definition, is_array( $submitted ) ? array_values( $submitted ) : array() );
         }
 
         if ( in_array( $type, array( 'ids', 'choices' ), true ) ) {
@@ -715,6 +757,9 @@ final class Lunara_Entity_Admin {
                 return '';
             }
         } elseif ( ! is_scalar( $submitted ) ) {
+            return '';
+        } elseif ( self::is_untouched( $submitted, self::shown_value( $type, Lunara_Entity_Meta::read_typed( $post_id, $name, $definition ) ) ) ) {
+            // The field came back as the box showed it. It was not edited.
             return '';
         }
 
@@ -758,6 +803,56 @@ final class Lunara_Entity_Admin {
 
         /* translators: %s: field label. */
         return Lunara_Entity_Meta::set( $post_id, $name, $clean ) ? '' : sprintf( __( '%s could not be saved. Update the post again.', 'lunara-core' ), $label );
+    }
+
+    /**
+     * Save the row table.
+     *
+     * A cell that is already stored keeps its stored value. Only a new or
+     * changed cell is cleaned. The table is written only when a row changed.
+     *
+     * @param int                            $post_id    Post ID.
+     * @param string                         $name       Field name.
+     * @param array<string,mixed>            $definition Row-list definition.
+     * @param array<int,mixed>               $submitted  Unslashed posted rows, in posted order.
+     * @return string A message for the editor, or '' when all is well.
+     */
+    private static function save_rows( $post_id, $name, $definition, $submitted ) {
+        $label  = (string) $definition['label'];
+        $stored = Lunara_Entity_Meta::get_rows( $post_id, $name );
+        $clean  = Lunara_Entity_Meta::sanitize_rows( $submitted, $definition, $stored );
+
+        // A typed link that is not a web address is not saved. Its cell
+        // stays empty. Tell the editor. A link that is already stored is
+        // never refused.
+        $refused = '';
+        foreach ( $definition['sub_fields'] as $sub => $sub_definition ) {
+            if ( 'url' !== $sub_definition['type'] ) {
+                continue;
+            }
+            $known = array();
+            foreach ( $stored as $stored_row ) {
+                $known[] = $stored_row[ $sub ];
+            }
+            foreach ( $submitted as $row ) {
+                $typed = is_array( $row ) && isset( $row[ $sub ] ) && is_scalar( $row[ $sub ] ) ? (string) $row[ $sub ] : '';
+                if ( '' !== trim( $typed ) && ! in_array( $typed, $known, true ) && '' === Lunara_Entity_Meta::sanitize_url( $typed ) ) {
+                    /* translators: %s: field label. */
+                    $refused = sprintf( __( '%s: a link must start with https:// or http://. That link was not saved.', 'lunara-core' ), $label );
+                }
+            }
+        }
+
+        if ( $clean === $stored ) {
+            return $refused;
+        }
+
+        if ( ! Lunara_Entity_Meta::set_rows( $post_id, $name, $clean ) ) {
+            /* translators: %s: field label. */
+            return sprintf( __( '%s could not be saved. Update the post again.', 'lunara-core' ), $label );
+        }
+
+        return $refused;
     }
 
     /**

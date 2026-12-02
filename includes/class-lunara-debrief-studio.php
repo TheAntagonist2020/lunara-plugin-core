@@ -385,9 +385,14 @@ final class Lunara_Debrief_Studio {
      * Returns at once when the Studio nonce is absent. A programmatic
      * wp_update_post() fires save_post with no form, and must change nothing.
      *
-     * A native save cannot block the Review save. When Ready or Published
-     * fails validation, the Debrief is stored as Incomplete and the editor
-     * gets a notice that lists what is missing.
+     * Only a field the editor changed is cleaned and written. A field that
+     * comes back as the box showed it is left exactly as it is stored.
+     *
+     * A native save cannot block the Review save. When the editor changed
+     * the Studio and Ready or Published fails validation, the Debrief is
+     * stored as Incomplete and the editor gets a notice that lists what is
+     * missing. When the editor changed nothing in the Studio, the stored
+     * status stays as it is and the notice is only a warning.
      *
      * @param int          $post_id Review ID.
      * @param WP_Post|null $post    Saved Review.
@@ -411,6 +416,20 @@ final class Lunara_Debrief_Studio {
             return;
         }
 
+        // The form belongs to one Review. A save of any other Review in the
+        // same request, for example one made by code, must not take its values.
+        if ( ! isset( $_POST['post_ID'] ) || ! is_scalar( $_POST['post_ID'] ) || absint( wp_unslash( $_POST['post_ID'] ) ) !== $post_id ) {
+            return;
+        }
+
+        // Review Intake strips a pasted inline Debrief with its own
+        // wp_update_post(). That fires this hook a second time with the same
+        // form. The form was handled already, and its values are older than
+        // the fields the harvest has just filled.
+        if ( class_exists( 'Lunara_Review_Draft_Import_Admin', false ) && Lunara_Review_Draft_Import_Admin::is_harvesting() ) {
+            return;
+        }
+
         $post_type = is_object( $post ) && isset( $post->post_type ) ? $post->post_type : get_post_type( $post_id );
         if ( 'review' !== $post_type || ! current_user_can( 'edit_post', $post_id ) || ! self::is_available() ) {
             return;
@@ -419,25 +438,41 @@ final class Lunara_Debrief_Studio {
             return;
         }
 
-        $values = self::sanitize_submission( wp_unslash( $_POST[ self::FIELD_NAME ] ) );
-        if ( empty( $values ) ) {
-            return;
+        $raw     = wp_unslash( $_POST[ self::FIELD_NAME ] );
+        $stored  = self::stored_values( $post_id );
+        $changed = self::changed_submission( $raw, $stored );
+
+        // A Review with no stored status shows Incomplete. Once the editor
+        // changes the Studio, the status they saw is stored with the rest.
+        if ( ! empty( $changed ) && '' === (string) $stored['debrief_status'] && ! isset( $changed['debrief_status'] ) ) {
+            $submitted = self::sanitize_submission( $raw );
+            if ( isset( $submitted['debrief_status'] ) ) {
+                $changed['debrief_status'] = $submitted['debrief_status'];
+            }
         }
 
         $source_imdb = isset( $_POST['lunara_imdb_title_id'] ) && is_scalar( $_POST['lunara_imdb_title_id'] )
             ? sanitize_text_field( wp_unslash( $_POST['lunara_imdb_title_id'] ) )
             : null;
-        $check    = self::validate_values( $post_id, array_merge( self::stored_values( $post_id ), $values ), $source_imdb );
+        $check    = self::validate_values( $post_id, array_merge( $stored, $changed ), $source_imdb );
         $messages = array();
         foreach ( $check['errors'] as $error ) {
             $messages[] = $error['message'];
         }
-        if ( ! empty( $messages ) ) {
-            $values['debrief_status'] = Lunara_Debrief_Contract::STATUS_INCOMPLETE;
+
+        // Hold the status only when the editor changed the Studio in this
+        // save. An untouched Studio keeps its stored status.
+        $held = ! empty( $changed ) && ! empty( $messages );
+        if ( $held ) {
+            $changed['debrief_status'] = Lunara_Debrief_Contract::STATUS_INCOMPLETE;
         }
 
-        foreach ( $values as $name => $value ) {
+        foreach ( $changed as $name => $value ) {
+            if ( (string) $value === (string) $stored[ $name ] ) {
+                continue;
+            }
             if ( ! Lunara_Debrief_Contract::write_field( $post_id, $name, $value ) ) {
+                $held       = true;
                 $messages[] = __( 'A Debrief field could not be saved. Update the Review again.', 'lunara-core' );
             }
         }
@@ -451,10 +486,62 @@ final class Lunara_Debrief_Studio {
             self::notice_key( $post_id ),
             array(
                 'requested' => $check['status'],
+                'held'      => $held,
                 'messages'  => array_values( array_unique( $messages ) ),
             ),
             300
         );
+    }
+
+    /**
+     * The submitted Studio fields the editor changed, sanitized.
+     *
+     * A field is unchanged when it comes back as the box showed it. A
+     * browser sends the line breaks of a text area as CRLF and drops one
+     * leading line break. That is not an edit. An unchanged field is not
+     * returned, so it is never cleaned and never written.
+     *
+     * @param mixed               $raw    Unslashed submission.
+     * @param array<string,mixed> $stored Stored values by field name.
+     * @return array<string,mixed>
+     */
+    public static function changed_submission( $raw, $stored ) {
+        $changed = array();
+        if ( ! is_array( $raw ) ) {
+            return $changed;
+        }
+
+        $fields = Lunara_Debrief_Contract::storage_fields();
+        foreach ( self::sanitize_submission( $raw ) as $name => $value ) {
+            $definition = $fields[ $name ];
+            $posted     = (string) $raw[ $name ];
+            $current    = isset( $stored[ $name ] ) && is_scalar( $stored[ $name ] ) ? (string) $stored[ $name ] : '';
+
+            if ( 'id' === $definition['type'] ) {
+                $same = absint( $posted ) === absint( $current );
+            } elseif ( 'select' === $definition['type'] ) {
+                $same = $posted === ( '' !== $current ? $current : (string) $definition['default'] );
+            } else {
+                $same = self::comparable_text( $posted ) === self::comparable_text( $current );
+            }
+
+            if ( ! $same ) {
+                $changed[ $name ] = $value;
+            }
+        }
+
+        return $changed;
+    }
+
+    /**
+     * Text in the form a browser posts a text area back, for comparing.
+     *
+     * @param string $value Stored or posted text.
+     * @return string
+     */
+    private static function comparable_text( $value ) {
+        $value = str_replace( array( "\r\n", "\r" ), "\n", (string) $value );
+        return 0 === strpos( $value, "\n" ) ? substr( $value, 1 ) : $value;
     }
 
     /**
@@ -565,7 +652,10 @@ final class Lunara_Debrief_Studio {
     }
 
     /**
-     * Tell the editor why a Ready or Published Debrief was held.
+     * Tell the editor what is missing from a Ready or Published Debrief.
+     *
+     * The notice says whether the status was held as Incomplete or left as
+     * it was.
      */
     public static function render_held_notice() {
         if ( ! function_exists( 'get_current_screen' ) ) {
@@ -588,8 +678,13 @@ final class Lunara_Debrief_Studio {
         delete_transient( self::notice_key( $review_id ) );
 
         echo '<div class="notice notice-warning is-dismissible lunara-debrief-held-notice">';
-        echo '<p><strong>' . esc_html__( 'The Debrief was saved as Incomplete.', 'lunara-core' ) . '</strong> ';
-        echo esc_html__( 'The Review itself was saved. Fix these in Debrief Studio, then choose the status again.', 'lunara-core' ) . '</p>';
+        if ( ! isset( $notice['held'] ) || $notice['held'] ) {
+            echo '<p><strong>' . esc_html__( 'The Debrief was saved as Incomplete.', 'lunara-core' ) . '</strong> ';
+            echo esc_html__( 'The Review itself was saved. Fix these in Debrief Studio, then choose the status again.', 'lunara-core' ) . '</p>';
+        } else {
+            echo '<p><strong>' . esc_html__( 'The Debrief needs attention.', 'lunara-core' ) . '</strong> ';
+            echo esc_html__( 'The Review was saved and the Debrief status was not changed. Fix these in Debrief Studio:', 'lunara-core' ) . '</p>';
+        }
         echo '<ul class="ul-disc">';
         foreach ( $notice['messages'] as $message ) {
             if ( is_scalar( $message ) && '' !== trim( (string) $message ) ) {
