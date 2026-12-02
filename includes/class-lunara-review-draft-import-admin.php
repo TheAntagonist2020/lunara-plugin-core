@@ -918,23 +918,29 @@ final class Lunara_Review_Draft_Import_Admin {
         return ! Lunara_Review_Metadata::is_empty( $review_id, $key );
     }
 
-    /** Persist and re-read post metadata so silent failures cannot pass. */
+    /**
+     * Persist post metadata and read it back, so a silent failure cannot pass.
+     *
+     * Success is what the row holds afterwards. update_post_meta() returns
+     * false for a value that is already stored, and a retry of a pending
+     * import writes the same record again.
+     */
     private static function update_meta_verified( $review_id, $key, $value ) {
-        $current = Lunara_Review_Metadata::read( $review_id, $key );
-        if ( self::stored_value_matches( $current, $value ) ) {
-            return true;
+        // One of the fifteen Review keys. The writer stores the value and
+        // its marker and reads both back.
+        if ( isset( Lunara_Review_Metadata::fields()[ 'field_' . ltrim( $key, '_' ) ] ) ) {
+            if ( self::stored_value_matches( Lunara_Review_Metadata::read( $review_id, $key ), $value ) ) {
+                return true;
+            }
+
+            return Lunara_Review_Metadata::write( $review_id, $key, $value ) ? true : self::persistence_error( 'meta:' . $key );
         }
 
-        $mapped = isset( Lunara_Review_Metadata::fields()[ 'field_' . ltrim( $key, '_' ) ] );
-        $updated = $mapped
-            ? Lunara_Review_Metadata::write( $review_id, $key, $value )
-            : update_post_meta( $review_id, $key, wp_slash( $value ) );
-        $stored  = get_post_meta( $review_id, $key, true );
-        if ( false === $updated || ! self::stored_value_matches( $stored, $value ) ) {
-            return self::persistence_error( 'meta:' . $key );
+        if ( ! self::stored_value_matches( get_post_meta( $review_id, $key, true ), $value ) ) {
+            update_post_meta( $review_id, $key, wp_slash( $value ) );
         }
 
-        return true;
+        return self::stored_value_matches( get_post_meta( $review_id, $key, true ), $value ) ? true : self::persistence_error( 'meta:' . $key );
     }
 
     /**
@@ -957,7 +963,7 @@ final class Lunara_Review_Draft_Import_Admin {
             return $stored == $expected;
         }
 
-        return (string) $stored === (string) $expected;
+        return is_scalar( $stored ) && (string) $stored === (string) $expected;
     }
 
     /** Build one stable write-failure response with the failed target. */

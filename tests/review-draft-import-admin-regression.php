@@ -45,6 +45,8 @@ $GLOBALS['lunara_review_import_test'] = array(
     'meta'                 => array(),
     'sync_calls'           => array(),
     'fail_meta_key'        => '',
+    // Meta key => callable, as register_post_meta() would hold it.
+    'sanitizers'           => array(),
     'fail_complete_record' => false,
     'enqueued_scripts'     => array(),
     'enqueued_styles'      => array(),
@@ -186,9 +188,20 @@ function get_post_meta( $post_id, $key, $single = true ) {
         : '';
 }
 
+// Like WordPress: a sanitizer registered for the key runs first, a number is
+// stored as text, and writing the value that is already stored returns false.
 function update_post_meta( $post_id, $key, $value ) {
     $value = wp_unslash( $value );
+    if ( isset( $GLOBALS['lunara_review_import_test']['sanitizers'][ $key ] ) ) {
+        $value = call_user_func( $GLOBALS['lunara_review_import_test']['sanitizers'][ $key ], $value );
+    }
+    if ( is_int( $value ) || is_float( $value ) ) {
+        $value = (string) $value;
+    }
     if ( $key === $GLOBALS['lunara_review_import_test']['fail_meta_key'] ) {
+        return false;
+    }
+    if ( isset( $GLOBALS['lunara_review_import_test']['meta'][ $post_id ][ $key ] ) && $GLOBALS['lunara_review_import_test']['meta'][ $post_id ][ $key ] === $value ) {
         return false;
     }
     if (
@@ -456,7 +469,8 @@ lunara_review_import_assert_true( false !== strpos( get_post_meta( 80, '_lunara_
 lunara_review_import_assert_same( 'complete', get_post_meta( 80, Lunara_Review_Draft_Import_Admin::SOURCE_META, true )['status'], 'Classic Editor embedded Debrief harvest must leave an audit record.' );
 lunara_review_import_assert_true( in_array( 80, $GLOBALS['lunara_review_import_test']['sync_calls'], true ), 'Classic Editor embedded Debrief harvest must sync archive terms after filling fields.' );
 
-$whiplash_document = Lunara_Review_Draft_Parser::parse( get_post( 81 )->post_content );
+$whiplash_source   = get_post( 81 )->post_content;
+$whiplash_document = Lunara_Review_Draft_Parser::parse( $whiplash_source );
 lunara_review_import_assert_true( $whiplash_document['valid'], 'The Whiplash-format source must satisfy the full metadata parser before Classic Editor harvesting: ' . implode( ', ', $whiplash_document['errors'] ) );
 Lunara_Review_Draft_Import_Admin::harvest_embedded_debrief_on_save( 81, get_post( 81 ), true );
 lunara_review_import_assert_true( false === strpos( $GLOBALS['lunara_review_import_test']['posts'][81]['post_content'], 'LUNARA DEBRIEF' ), 'Whiplash-format harvesting must remove the inline Debrief duplicate.' );
@@ -521,6 +535,36 @@ lunara_review_import_assert_same( 'field_lunara_year', get_post_meta( 105, '__lu
 lunara_review_import_assert_same( '4.5', Lunara_Review_Metadata::read( 105, '_lunara_score' ), 'The importer preserves a real ACF score instead of replacing it with the source score.' );
 lunara_review_import_assert_same( '', get_post_meta( 105, '_lunara_where', true ), 'The importer preserves an explicit native viewing clear.' );
 lunara_review_import_assert_true( false !== strpos( get_post_meta( 105, '_lunara_theme_echo', true ), 'The Fog of War' ), 'An empty ACF pairing reference no longer prevents preserving the imported editorial pairing text.' );
+
+// The theme registers its own sanitizer for the score and stores it as a
+// number, so "4.0" reads back as "4". The import must not take that for a
+// failed write.
+$GLOBALS['lunara_review_import_test']['sanitizers']['_lunara_score'] = static function ( $value ) {
+    $value = is_string( $value ) ? trim( $value ) : $value;
+    return '' === $value || null === $value ? '' : max( 0.0, min( 5.0, (float) $value ) );
+};
+foreach ( array( 110 => '4.0', 111 => '5.0', 112 => '3.5' ) as $scored_id => $scored ) {
+    $GLOBALS['lunara_review_import_test']['posts'][ $scored_id ] = array( 'post_type' => 'review', 'post_status' => 'draft', 'post_title' => '', 'post_content' => '', 'post_excerpt' => '' );
+    $scored_html  = str_replace( '<li><strong>Score:</strong> 5/5</li>', '<li><strong>Score:</strong> ' . $scored . '/5</li>', $html );
+    $scored_apply = Lunara_Review_Draft_Import_Admin::rest_apply( new Lunara_Review_Import_Test_Request( array( 'review_id' => $scored_id, 'html' => $scored_html ) ) );
+    lunara_review_import_assert_true( ! is_wp_error( $scored_apply ) && $scored_apply['valid'], 'A draft scored ' . $scored . '/5 applies when the score is stored as a number.' );
+    lunara_review_import_assert_same( (float) $scored, (float) Lunara_Review_Metadata::read( $scored_id, '_lunara_score' ), 'The stored score is the score of the draft: ' . $scored );
+    lunara_review_import_assert_true( ! Lunara_Review_Metadata::is_empty( $scored_id, '_lunara_score' ), 'The stored score is not an import vacancy: ' . $scored );
+    lunara_review_import_assert_same( 'complete', get_post_meta( $scored_id, Lunara_Review_Draft_Import_Admin::SOURCE_META, true )['status'], 'The import record is complete for a draft scored ' . $scored . '/5.' );
+    lunara_review_import_assert_same( 7, substr_count( $GLOBALS['lunara_review_import_test']['posts'][ $scored_id ]['post_content'], '<!-- wp:paragraph -->' ), 'The body is imported for a draft scored ' . $scored . '/5.' );
+}
+// The same on an editor save with a pasted inline Debrief scored 4.0/5.
+$GLOBALS['lunara_review_import_test']['posts'][113] = array( 'post_type' => 'review', 'post_status' => 'draft', 'post_title' => 'Whiplash Review', 'post_content' => $whiplash_source, 'post_excerpt' => '' );
+lunara_review_import_assert_true( false !== strpos( get_post( 113 )->post_content, '<li><strong>Score:</strong> 4.0/5</li>' ), 'The pasted Debrief is scored 4.0/5.' );
+Lunara_Review_Draft_Import_Admin::harvest_embedded_debrief_on_save( 113, get_post( 113 ), true );
+lunara_review_import_assert_true( false === strpos( get_post( 113 )->post_content, 'LUNARA DEBRIEF' ), 'A pasted Debrief scored 4.0/5 leaves the body on the first save.' );
+lunara_review_import_assert_same( 4.0, (float) Lunara_Review_Metadata::read( 113, '_lunara_score' ), 'The pasted 4.0/5 score is stored.' );
+lunara_review_import_assert_same( 'Rent/buy (Apple TV, Prime Video, Vudu)', get_post_meta( 113, '_lunara_where', true ), 'Where to Watch is filled on the same save as a 4.0/5 score.' );
+lunara_review_import_assert_same( 'complete', get_post_meta( 113, Lunara_Review_Draft_Import_Admin::SOURCE_META, true )['status'], 'The harvest leaves its record on the same save as a 4.0/5 score.' );
+// A score the sanitizer changed to another number is still a failed write.
+$GLOBALS['lunara_review_import_test']['posts'][114] = array( 'post_type' => 'review', 'post_status' => 'draft', 'post_title' => '', 'post_content' => '', 'post_excerpt' => '' );
+lunara_review_import_assert_true( false === Lunara_Review_Metadata::write( 114, '_lunara_score', '9' ), 'A score that was stored as a different number is not reported as written.' );
+$GLOBALS['lunara_review_import_test']['sanitizers'] = array();
 
 $bootstrap = file_get_contents( dirname( __DIR__ ) . '/lunara-core.php' );
 $admin     = file_get_contents( dirname( __DIR__ ) . '/includes/class-lunara-review-draft-import-admin.php' );

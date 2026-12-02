@@ -132,6 +132,21 @@ final class Lunara_Review_Metadata {
         return is_scalar( $posted ) && '' === trim( (string) $posted ) && '' === trim( self::read( $post_id, $key ) );
     }
 
+    /**
+     * Whether the row read back after a write holds the value that was written.
+     *
+     * Another sanitizer can be registered for the same key. The theme stores a
+     * score as a number, so "4.0" reads back as "4". A number field is
+     * compared as a number. Every other field is compared as text.
+     */
+    private static function is_same_stored( $stored, $value, $definition ) {
+        if ( ! is_scalar( $stored ) ) { return false; }
+        if ( 'number' === $definition['type'] && is_numeric( $stored ) && is_numeric( $value ) ) {
+            return (float) $stored === (float) $value;
+        }
+        return (string) $stored === $value;
+    }
+
     /** Store the value and its separate marker row, then read both back. */
     public static function write( $post_id, $key, $value ) {
         $field_key = self::key_for_meta( $key );
@@ -142,7 +157,7 @@ final class Lunara_Review_Metadata {
         if ( null === $value ) { return false; }
         $value = 'textarea' === $definition['type'] ? sanitize_textarea_field( $value ) : ( 'url' === $definition['type'] ? $value : sanitize_text_field( $value ) );
         update_post_meta( $post_id, $key, wp_slash( $value ) );
-        if ( (string) get_post_meta( $post_id, $key, true ) !== $value ) { return false; }
+        if ( ! self::is_same_stored( get_post_meta( $post_id, $key, true ), $value, $definition ) ) { return false; }
         update_post_meta( $post_id, '_' . $key, $field_key );
         return $field_key === get_post_meta( $post_id, '_' . $key, true );
     }
