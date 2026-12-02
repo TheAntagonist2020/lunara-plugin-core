@@ -9,9 +9,6 @@
  *   a site where such a plugin is active. Runtime code must never call one.
  * - LUNARA_FIELD_PLUGIN=absent: none of the functions exist. This is the live
  *   site. Runtime code must not hide a feature behind function_exists().
- *
- * The two cache helpers Lunara_Review_Metadata uses behind function_exists()
- * are left out on purpose; that compatibility layer has its own test.
  */
 
 // The functions are declared inside the condition. PHP declares a top-level
@@ -27,4 +24,6 @@ if ( 'absent' !== getenv( 'LUNARA_FIELD_PLUGIN' ) ) {
 	function acf_add_local_field_group() { throw new LogicException( 'acf_add_local_field_group() was called.' ); }
 	function acf_add_validation_error() { throw new LogicException( 'acf_add_validation_error() was called.' ); }
 	function acf_get_field() { throw new LogicException( 'acf_get_field() was called.' ); }
+	function acf_get_data() { throw new LogicException( 'acf_get_data() was called.' ); }
+	function acf_flush_value_cache() { throw new LogicException( 'acf_flush_value_cache() was called.' ); }
 }

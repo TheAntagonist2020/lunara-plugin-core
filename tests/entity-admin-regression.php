@@ -1,0 +1,505 @@
+<?php
+/**
+ * Behavior checks for the native Film Dossier, Talent Profile and Ledger
+ * Entry boxes (Lunara_Entity_Admin).
+ *
+ * Each case renders the real box, reads the form the way a browser would
+ * submit it, changes it, and runs the real save handler.
+ *
+ * Run with: php tests/entity-admin-regression.php
+ */
+
+require __DIR__ . '/meta-box-fixture.php';
+
+$GLOBALS['lunara_box_test']['post_types'] = array(
+	20  => 'movie',
+	24  => 'movie',
+	25  => 'movie',
+	26  => 'movie',
+	31  => 'person',
+	32  => 'person',
+	33  => 'person',
+	40  => 'ledger_entry',
+	41  => 'ledger_entry',
+	50  => 'post',
+	99  => 'review',
+	202 => 'attachment',
+	204 => 'attachment',
+	300 => 'attachment',
+);
+$GLOBALS['lunara_box_test']['titles']     = array(
+	20 => 'Parasite',
+	24 => 'Lady Bird',
+	25 => 'Little Women',
+	31 => 'Greta Gerwig',
+	32 => 'Bong Joon Ho',
+	33 => 'Saoirse Ronan',
+);
+$GLOBALS['lunara_box_test']['statuses']   = array( 25 => 'draft' );
+$GLOBALS['lunara_box_test']['images']     = array( 202, 204 );
+
+// Movie 20, person 31 and ledger entry 40 are stored the way the field
+// plugin left them: string values, string IDs, a row count with
+// parent_{i}_{sub} rows, and "_name" reference rows.
+$GLOBALS['lunara_box_test']['meta'] = array(
+	20 => array(
+		'release_year'                    => '2019',
+		'_release_year'                   => 'field_lunara_movie_release_year',
+		'imdb_title_id'                   => 'tt6751668',
+		'_imdb_title_id'                  => 'field_lunara_movie_imdb_title_id',
+		'_lunara_entity_id'               => 'tt6751668',
+		'runtime'                         => '132 min',
+		'release_date'                    => '20240517',
+		'genres'                          => 'Thriller, Drama',
+		'directors'                       => array( '32', '31' ),
+		'_directors'                      => 'field_lunara_movie_directors',
+		'backdrop_image'                  => '202',
+		'tmdb_backdrop_url'               => 'https://image.example.test/old.jpg',
+		'where_to_watch'                  => '2',
+		'_where_to_watch'                 => 'field_lunara_movie_where_to_watch',
+		'where_to_watch_0_provider_name'  => 'Criterion Channel',
+		'_where_to_watch_0_provider_name' => 'field_lunara_movie_wtw_provider',
+		'where_to_watch_0_access_type'    => 'stream',
+		'_where_to_watch_0_access_type'   => 'field_lunara_movie_wtw_access',
+		'where_to_watch_0_url'            => 'https://example.test/criterion',
+		'_where_to_watch_0_url'           => 'field_lunara_movie_wtw_url',
+		'where_to_watch_1_provider_name'  => 'Apple TV',
+		'_where_to_watch_1_provider_name' => 'field_lunara_movie_wtw_provider',
+		'where_to_watch_1_access_type'    => 'rent',
+		'_where_to_watch_1_access_type'   => 'field_lunara_movie_wtw_access',
+		'where_to_watch_1_url'            => 'https://example.test/apple',
+		'_where_to_watch_1_url'           => 'field_lunara_movie_wtw_url',
+		'_thumbnail_id'                   => '501',
+	),
+	// Movie 24 holds integer IDs, the shape a raw writer left behind, and a
+	// link to a post that no longer exists.
+	24 => array(
+		'directors'      => array( 31 ),
+		'principal_cast' => array( 33, 999 ),
+	),
+	31 => array(
+		'roles'          => array( 'director', 'writer' ),
+		'_roles'         => 'field_lunara_person_roles',
+		'tmdb_person_id' => '45400',
+	),
+	40 => array(
+		'movie'           => '20',
+		'person'          => '32',
+		'category'        => 'Best Director',
+		'ceremony_number' => '92',
+		'ceremony_year'   => '2020',
+		'won'             => '1',
+	),
+);
+
+require dirname( __DIR__ ) . '/includes/class-lunara-entity-admin.php';
+Lunara_Entity_Meta::register();
+
+$subs = array( 'provider_name', 'access_type', 'url' );
+
+/** An independent reader of the count-plus-rows shape. */
+function lunara_entity_admin_row_shape( $post_id ) {
+	$rows = array();
+	for ( $i = 0; $i < (int) get_post_meta( $post_id, 'where_to_watch' ); $i++ ) {
+		foreach ( array( 'provider_name', 'access_type', 'url' ) as $sub ) {
+			$rows[ $i ][ $sub ] = get_post_meta( $post_id, 'where_to_watch_' . $i . '_' . $sub );
+		}
+	}
+	return $rows;
+}
+
+/** Render the real box of a post and return the form a browser would send. */
+function lunara_entity_admin_form( $post_id ) {
+	$form            = lunara_box_form( lunara_box_render( array( 'Lunara_Entity_Admin', 'render_meta_box' ), lunara_box_post( $post_id ) ) );
+	$form['post_ID'] = (string) $post_id;
+	return $form;
+}
+
+/** Submit a form and run the real save handler for that post. */
+function lunara_entity_admin_save( $post_id, $form ) {
+	lunara_box_reset_writes();
+	lunara_box_submit( $form );
+	Lunara_Entity_Admin::save( $post_id, lunara_box_post( $post_id ) );
+	$_POST = array();
+}
+
+function lunara_entity_admin_meta( $post_id ) {
+	return $GLOBALS['lunara_box_test']['meta'][ $post_id ] ?? array();
+}
+
+// 1. Hooks and boxes.
+Lunara_Entity_Admin::init();
+$actions = $GLOBALS['lunara_box_test']['actions'];
+foreach ( array( 'movie', 'person', 'ledger_entry' ) as $post_type ) {
+	lunara_box_true( isset( $actions[ 'add_meta_boxes_' . $post_type ], $actions[ 'save_post_' . $post_type ] ), "The {$post_type} box and its save handler must be hooked." );
+	foreach ( $actions[ 'add_meta_boxes_' . $post_type ] as $callback ) {
+		call_user_func( $callback, (object) array( 'post_type' => $post_type ) );
+	}
+}
+foreach ( $actions['add_meta_boxes_movie'] as $callback ) {
+	call_user_func( $callback, (object) array( 'post_type' => 'post' ) );
+}
+lunara_box_same( array( 'movie', 'person', 'ledger_entry' ), array_keys( $GLOBALS['lunara_box_test']['meta_boxes'] ), 'A box is added on the three entity screens and nowhere else.' );
+foreach ( $GLOBALS['lunara_box_test']['meta_boxes'] as $screen => $boxes ) {
+	lunara_box_same( 1, count( $boxes ), "The {$screen} screen gets exactly one box." );
+}
+foreach ( array_keys( $actions ) as $hook ) {
+	lunara_box_true( 0 !== strpos( $hook, 'acf/' ), 'No field-plugin hook may be registered: ' . $hook );
+}
+
+// 2. Film Dossier: the box shows the stored data, and an untouched save writes nothing.
+$form   = lunara_entity_admin_form( 20 );
+$fields = $form['lunara_entity'];
+lunara_box_same( 'valid:lunara_entity_fields_save', $form['lunara_entity_fields_nonce'], 'The box carries its own nonce.' );
+lunara_box_same( array_keys( Lunara_Entity_Meta::schema()['movie'] ), $form['lunara_entity_present'], 'Every Film Dossier field is printed with its marker.' );
+lunara_box_same( '2019', $fields['release_year'], 'The stored year is shown.' );
+lunara_box_same( '2024-05-17', $fields['release_date'], 'A stored Ymd date is shown to the date input as Y-m-d.' );
+lunara_box_same( array( '32', '31' ), $fields['directors'], 'Stored directors are ticked, in stored order.' );
+lunara_box_true( ! isset( $fields['principal_cast'] ), 'An empty relationship posts nothing.' );
+lunara_box_same( '202', $fields['backdrop_image'], 'The backdrop field holds the attachment ID.' );
+lunara_box_same(
+	array(
+		array( 'provider_name' => 'Criterion Channel', 'access_type' => 'stream', 'url' => 'https://example.test/criterion' ),
+		array( 'provider_name' => 'Apple TV', 'access_type' => 'rent', 'url' => 'https://example.test/apple' ),
+		array( 'provider_name' => '', 'access_type' => '', 'url' => '' ),
+	),
+	array_values( $fields['where_to_watch'] ),
+	'The table shows the stored rows and one blank row to add with.'
+);
+
+$before = lunara_entity_admin_meta( 20 );
+lunara_entity_admin_save( 20, $form );
+lunara_box_same( array(), lunara_box_writes(), 'An untouched Film Dossier save writes nothing.' );
+lunara_box_same( $before, lunara_entity_admin_meta( 20 ), 'An untouched Film Dossier save leaves every row as it was.' );
+
+// 3. Round trip: scalar edits, a reordered relationship, rows removed, edited and added.
+$form                                   = lunara_entity_admin_form( 20 );
+$form['lunara_entity']['release_year']  = '2020';
+$form['lunara_entity']['runtime']       = '133 min';
+$form['lunara_entity']['release_date']  = '2025-01-02';
+$form['lunara_entity']['original_title'] = 'Gisaengchung \\ "L\'Été"';
+$form['lunara_entity']['directors']     = array( '31', '32', '33', '20', 'x' );
+$form['lunara_entity']['backdrop_image'] = '204';
+$form['lunara_entity']['where_to_watch'] = array(
+	'1'  => array( 'provider_name' => 'Apple TV+', 'access_type' => 'buy', 'url' => 'https://example.test/apple-plus' ),
+	'n3' => array( 'provider_name' => "O'Brien \\ Co", 'access_type' => 'stream', 'url' => 'https://example.test/obrien' ),
+	'2'  => array( 'provider_name' => '', 'access_type' => '', 'url' => '' ),
+);
+lunara_entity_admin_save( 20, $form );
+
+lunara_box_same( '2020', get_post_meta( 20, 'release_year' ), 'An edited year is stored.' );
+lunara_box_same( '133 min', get_post_meta( 20, 'runtime' ), 'Edited text is stored.' );
+lunara_box_same( 'field_lunara_movie_runtime', get_post_meta( 20, '_runtime' ), 'A changed field gets the reference row the other writers store.' );
+lunara_box_same( '20250102', get_post_meta( 20, 'release_date' ), 'The date input value is stored as Ymd.' );
+lunara_box_same( 'Gisaengchung \\ "L\'Été"', get_post_meta( 20, 'original_title' ), 'Quotes and a backslash survive the slashing boundary.' );
+lunara_box_same( array( '31', '32', '33' ), get_post_meta( 20, 'directors' ), 'Directors are stored as string IDs in the submitted order; a film and a non-ID are dropped.' );
+lunara_box_same( '204', get_post_meta( 20, 'backdrop_image' ), 'A Media Library image is stored as the backdrop.' );
+lunara_box_same(
+	array(
+		array( 'provider_name' => 'Apple TV+', 'access_type' => 'buy', 'url' => 'https://example.test/apple-plus' ),
+		array( 'provider_name' => "O'Brien \\ Co", 'access_type' => 'stream', 'url' => 'https://example.test/obrien' ),
+	),
+	lunara_entity_admin_row_shape( 20 ),
+	'An independent reader sees the removed row gone, the edited row and the added row, in form order.'
+);
+lunara_box_same( lunara_entity_admin_row_shape( 20 ), Lunara_Entity_Meta::get_rows( 20, 'where_to_watch' ), 'The native reader returns the same rows.' );
+lunara_box_same( 'Thriller, Drama', get_post_meta( 20, 'genres' ), 'A field the editor did not change keeps its value.' );
+lunara_box_true( ! in_array( array( 'update', 20, 'genres' ), lunara_box_writes(), true ), 'A field the editor did not change is not rewritten.' );
+lunara_box_same( '501', get_post_meta( 20, '_thumbnail_id' ), 'Meta the box does not own is untouched.' );
+
+// The box shows what was saved.
+$fields = lunara_entity_admin_form( 20 )['lunara_entity'];
+lunara_box_same( '2025-01-02', $fields['release_date'], 'The saved date is shown again.' );
+lunara_box_same( array( '31', '32', '33' ), $fields['directors'], 'The saved directors are shown again.' );
+lunara_box_same( "O'Brien \\ Co", array_values( $fields['where_to_watch'] )[1]['provider_name'], 'The saved provider is shown again, unescaped once.' );
+
+// 4. Removing one row deletes that row's cells and references, and nothing else.
+$form = lunara_entity_admin_form( 20 );
+unset( $form['lunara_entity']['where_to_watch'][1] );
+$before = lunara_entity_admin_meta( 20 );
+lunara_entity_admin_save( 20, $form );
+lunara_box_same( '1', get_post_meta( 20, 'where_to_watch' ), 'The count follows the shorter table.' );
+$after = lunara_entity_admin_meta( 20 );
+foreach ( $subs as $sub ) {
+	lunara_box_true( ! array_key_exists( 'where_to_watch_1_' . $sub, $after ), "The removed row's {$sub} cell is deleted." );
+	lunara_box_true( ! array_key_exists( '_where_to_watch_1_' . $sub, $after ), "The removed row's {$sub} reference is deleted." );
+	unset( $before[ 'where_to_watch_1_' . $sub ], $before[ '_where_to_watch_1_' . $sub ] );
+}
+$before['where_to_watch'] = '1';
+lunara_box_same( $before, $after, 'Removing a row changes that row and the count, and nothing else.' );
+
+// 5. An empty table deletes the rows it owned and nothing else.
+$form = lunara_entity_admin_form( 20 );
+unset( $form['lunara_entity']['where_to_watch'] );
+$before = lunara_entity_admin_meta( 20 );
+lunara_entity_admin_save( 20, $form );
+$after = lunara_entity_admin_meta( 20 );
+lunara_box_same( '0', get_post_meta( 20, 'where_to_watch' ), 'An empty table stores a zero count.' );
+lunara_box_same( array(), Lunara_Entity_Meta::get_rows( 20, 'where_to_watch' ), 'An empty table reads back as no rows.' );
+foreach ( array_keys( $after ) as $key ) {
+	lunara_box_true( 1 !== preg_match( '/^_?where_to_watch_\d+_/', $key ), 'No row cell or row reference may remain: ' . $key );
+}
+foreach ( $subs as $sub ) {
+	unset( $before[ 'where_to_watch_0_' . $sub ], $before[ '_where_to_watch_0_' . $sub ] );
+}
+$before['where_to_watch'] = '0';
+lunara_box_same( $before, $after, 'Emptying the table removes its own rows and touches nothing else.' );
+
+// With no script, the one blank row is what an emptied table posts.
+$GLOBALS['lunara_box_test']['meta'][26] = array(
+	'where_to_watch'                 => '1',
+	'where_to_watch_0_provider_name' => 'Mubi',
+	'where_to_watch_0_access_type'   => 'stream',
+	'where_to_watch_0_url'           => 'https://example.test/mubi',
+	'genres'                         => 'Drama',
+);
+$form                                    = lunara_entity_admin_form( 26 );
+$form['lunara_entity']['where_to_watch'] = array( array( 'provider_name' => '  ', 'access_type' => '', 'url' => '' ) );
+lunara_entity_admin_save( 26, $form );
+lunara_box_same(
+	array( 'where_to_watch' => '0', 'genres' => 'Drama', '_where_to_watch' => 'field_lunara_movie_where_to_watch' ),
+	lunara_entity_admin_meta( 26 ),
+	'A table with only blank rows is an empty table.'
+);
+
+// 6. A save with no nonce, a wrong nonce, another post, a revision or no capability changes nothing.
+$changed                                  = lunara_entity_admin_form( 20 );
+$changed['lunara_entity']['release_year'] = '1999';
+$changed['lunara_entity']['directors']    = array();
+$changed['lunara_entity']['where_to_watch'] = array( array( 'provider_name' => 'Intruder', 'access_type' => 'stream', 'url' => 'https://example.test/x' ) );
+$before                                   = lunara_entity_admin_meta( 20 );
+
+$no_nonce = $changed;
+unset( $no_nonce['lunara_entity_fields_nonce'] );
+lunara_entity_admin_save( 20, $no_nonce );
+lunara_box_same( array(), lunara_box_writes(), 'A save with no box nonce writes nothing. A programmatic update has no form.' );
+lunara_box_same( $before, lunara_entity_admin_meta( 20 ), 'A save with no box nonce leaves the data intact.' );
+
+$bad_nonce                              = $changed;
+$bad_nonce['lunara_entity_fields_nonce'] = 'valid:some_other_action';
+lunara_entity_admin_save( 20, $bad_nonce );
+lunara_box_same( array(), lunara_box_writes(), 'A save with a wrong nonce writes nothing.' );
+
+// Another Film Dossier saved by code during this request must not take the form's values.
+lunara_box_reset_writes();
+lunara_box_submit( $changed );
+Lunara_Entity_Admin::save( 25, lunara_box_post( 25 ) );
+$_POST = array();
+lunara_box_same( array(), lunara_box_writes(), 'A second post saved in the same request does not take the form values.' );
+
+$GLOBALS['lunara_box_test']['revisions'] = array( 20 );
+lunara_entity_admin_save( 20, $changed );
+lunara_box_same( array(), lunara_box_writes(), 'A revision save writes nothing.' );
+$GLOBALS['lunara_box_test']['revisions'] = array();
+
+$GLOBALS['lunara_box_test']['caps']['edit_post'] = false;
+lunara_entity_admin_save( 20, $changed );
+lunara_box_same( array(), lunara_box_writes(), 'A user who cannot edit the post writes nothing.' );
+$GLOBALS['lunara_box_test']['caps'] = array();
+
+// A Review saved with these fields in the request is not an entity.
+lunara_box_reset_writes();
+$review_form            = $changed;
+$review_form['post_ID'] = '99';
+lunara_box_submit( $review_form );
+Lunara_Entity_Admin::save( 99, lunara_box_post( 99 ) );
+$_POST = array();
+lunara_box_same( array(), lunara_box_writes(), 'A post type without a box writes nothing.' );
+lunara_box_same( $before, lunara_entity_admin_meta( 20 ), 'None of the refused saves changed the Film Dossier.' );
+
+// 7. Only a field the box printed is saved. A field that was not posted is never blanked.
+$partial = array(
+	'post_ID'                   => '20',
+	'lunara_entity_fields_nonce' => 'valid:lunara_entity_fields_save',
+	'lunara_entity_present'     => array( 'runtime', 'genres' ),
+	'lunara_entity'             => array( 'runtime' => '134 min', 'release_year' => '1888' ),
+);
+lunara_entity_admin_save( 20, $partial );
+lunara_box_same( '134 min', get_post_meta( 20, 'runtime' ), 'A printed and posted field is saved.' );
+lunara_box_same( 'Thriller, Drama', get_post_meta( 20, 'genres' ), 'A printed text field that did not come back is left alone.' );
+lunara_box_same( '2020', get_post_meta( 20, 'release_year' ), 'A posted value with no marker is ignored.' );
+lunara_box_same( array( '31', '32', '33' ), get_post_meta( 20, 'directors' ), 'A relationship the box did not print is not emptied.' );
+
+// 8. A value that cannot be understood is refused, the old value stays, and the editor is told.
+$form                                       = lunara_entity_admin_form( 20 );
+$form['lunara_entity']['release_date']      = 'next spring';
+$form['lunara_entity']['tmdb_backdrop_url'] = 'javascript:alert(1)';
+$form['lunara_entity']['imdb_title_id']     = 'parasite';
+$form['lunara_entity']['tmdb_movie_id']     = 'abc';
+$form['lunara_entity']['backdrop_image']    = '300';
+$form['lunara_entity']['countries']         = 'South Korea';
+lunara_entity_admin_save( 20, $form );
+lunara_box_same( '20250102', get_post_meta( 20, 'release_date' ), 'A date that is not a date keeps the old date.' );
+lunara_box_same( 'https://image.example.test/old.jpg', get_post_meta( 20, 'tmdb_backdrop_url' ), 'An unsafe URL keeps the old URL.' );
+lunara_box_same( 'tt6751668', get_post_meta( 20, 'imdb_title_id' ), 'A malformed IMDb ID keeps the old identity.' );
+lunara_box_same( '204', get_post_meta( 20, 'backdrop_image' ), 'An attachment that is not an image keeps the old backdrop.' );
+lunara_box_same( 'South Korea', get_post_meta( 20, 'countries' ), 'The valid fields of the same save are stored.' );
+$notice = $GLOBALS['lunara_box_test']['transients']['lunara_entity_notice_20_7'] ?? array();
+lunara_box_same( 5, count( $notice ), 'Each refused field leaves one message for the editor.' );
+
+$GLOBALS['lunara_box_test']['screen'] = (object) array( 'post_type' => 'movie', 'base' => 'post' );
+$_GET                                 = array( 'post' => '20' );
+$notice_html                          = lunara_box_render( function () { Lunara_Entity_Admin::render_notice(); }, null );
+$_GET                                 = array();
+lunara_box_same( 5, ( new DOMXPath( lunara_box_dom( $notice_html ) ) )->query( '//li' )->length, 'The edit screen lists every refused field once.' );
+lunara_box_true( ! isset( $GLOBALS['lunara_box_test']['transients']['lunara_entity_notice_20_7'] ), 'The notice is shown once.' );
+
+// A valid identity is stored in lower case. An emptied image field clears the backdrop.
+$form                                    = lunara_entity_admin_form( 20 );
+$form['lunara_entity']['imdb_title_id']  = 'TT0068646';
+$form['lunara_entity']['backdrop_image'] = '';
+lunara_entity_admin_save( 20, $form );
+lunara_box_same( 'tt0068646', get_post_meta( 20, 'imdb_title_id' ), 'A valid IMDb ID is stored in lower case.' );
+lunara_box_same( '', get_post_meta( 20, 'backdrop_image' ), 'An emptied image field clears the backdrop.' );
+lunara_box_true( ! isset( $GLOBALS['lunara_box_test']['transients']['lunara_entity_notice_20_7'] ), 'A clean save leaves no notice.' );
+
+// 9. Integer IDs from a raw writer are shown, and the edit screen save stores them as strings.
+$form = lunara_entity_admin_form( 24 );
+lunara_box_same( array( '31' ), $form['lunara_entity']['directors'], 'A relationship stored as integers is shown ticked.' );
+lunara_box_same( array( '33', '999' ), $form['lunara_entity']['principal_cast'], 'A link to a missing post is still shown, so it is not lost unseen.' );
+lunara_entity_admin_save( 24, $form );
+lunara_box_same( array( '31' ), get_post_meta( 24, 'directors' ), 'An edit screen save rewrites integer IDs as string IDs.' );
+lunara_box_same( array( '33' ), get_post_meta( 24, 'principal_cast' ), 'A link to a post that is not a Talent Profile is dropped on save.' );
+lunara_box_true( false !== strpos( serialize( get_post_meta( 24, 'directors' ) ), '"31"' ), 'The saved relationship matches a quoted-ID query.' );
+$form = lunara_entity_admin_form( 24 );
+lunara_entity_admin_save( 24, $form );
+lunara_box_same( array(), lunara_box_writes(), 'Once stored as strings, an untouched save writes nothing.' );
+
+// 10. Talent Profile.
+$form = lunara_entity_admin_form( 31 );
+lunara_box_same( array( 'director', 'writer' ), $form['lunara_entity']['roles'], 'Stored roles are ticked.' );
+lunara_box_same( '45400', $form['lunara_entity']['tmdb_person_id'], 'The stored TMDB ID is shown.' );
+$before = lunara_entity_admin_meta( 31 );
+lunara_entity_admin_save( 31, $form );
+lunara_box_same( array(), lunara_box_writes(), 'An untouched Talent Profile save writes nothing.' );
+
+$form['lunara_entity']['roles']          = array( 'director', 'actor', 'producer' );
+$form['lunara_entity']['tmdb_person_id'] = '1';
+lunara_entity_admin_save( 31, $form );
+lunara_box_same( array( 'director', 'actor' ), get_post_meta( 31, 'roles' ), 'Known roles are stored; an unknown one is dropped.' );
+lunara_box_same( '1', get_post_meta( 31, 'tmdb_person_id' ), 'The TMDB ID is stored.' );
+lunara_box_same( array( 'director', 'actor' ), lunara_entity_admin_form( 31 )['lunara_entity']['roles'], 'The saved roles are shown again.' );
+
+$form = lunara_entity_admin_form( 31 );
+unset( $form['lunara_entity']['roles'] );
+lunara_entity_admin_save( 31, $form );
+lunara_box_same( array(), get_post_meta( 31, 'roles' ), 'Unticking every role stores an empty list.' );
+
+$no_nonce = lunara_entity_admin_form( 31 );
+unset( $no_nonce['lunara_entity_fields_nonce'] );
+$no_nonce['lunara_entity']['roles'] = array( 'craft' );
+lunara_entity_admin_save( 31, $no_nonce );
+lunara_box_same( array(), lunara_box_writes(), 'A Talent Profile save with no nonce writes nothing.' );
+
+// 11. Ledger Entry.
+$form = lunara_entity_admin_form( 40 );
+lunara_box_same( '20', $form['lunara_entity']['movie'], 'The stored film is the selected option.' );
+lunara_box_same( '32', $form['lunara_entity']['person'], 'The stored person is the selected option.' );
+lunara_box_same( '1', $form['lunara_entity']['won'], 'A stored win is ticked.' );
+lunara_entity_admin_save( 40, $form );
+lunara_box_same( array(), lunara_box_writes(), 'An untouched Ledger Entry save writes nothing.' );
+
+$form['lunara_entity']['movie']           = '25';
+$form['lunara_entity']['person']          = '';
+$form['lunara_entity']['category']        = 'Best Picture';
+$form['lunara_entity']['ceremony_number'] = '96';
+$form['lunara_entity']['ceremony_year']   = '2024';
+unset( $form['lunara_entity']['won'] );
+lunara_entity_admin_save( 40, $form );
+lunara_box_same( 25, Lunara_Entity_Meta::get( 40, 'movie' ), 'The chosen film is stored.' );
+lunara_box_same( '', get_post_meta( 40, 'person' ), 'Choosing no person clears the link.' );
+lunara_box_same( 'Best Picture', get_post_meta( 40, 'category' ), 'The category is stored.' );
+lunara_box_same( '96', get_post_meta( 40, 'ceremony_number' ), 'The ceremony number is stored.' );
+lunara_box_same( '2024', get_post_meta( 40, 'ceremony_year' ), 'The ceremony year is stored.' );
+lunara_box_same( '0', get_post_meta( 40, 'won' ), 'An unticked win is stored as "0".' );
+$form = lunara_entity_admin_form( 40 );
+lunara_box_same( '25', $form['lunara_entity']['movie'], 'The saved film is shown again.' );
+lunara_box_true( ! isset( $form['lunara_entity']['won'] ), 'The saved loss is shown unticked.' );
+
+$form['lunara_entity']['movie'] = '31';
+lunara_entity_admin_save( 40, $form );
+lunara_box_same( 25, Lunara_Entity_Meta::get( 40, 'movie' ), 'A film link that is not a Film Dossier is refused and the old link stays.' );
+lunara_box_same( 1, count( $GLOBALS['lunara_box_test']['transients']['lunara_entity_notice_40_7'] ?? array() ), 'The refused link leaves one message.' );
+
+$no_nonce = lunara_entity_admin_form( 40 );
+unset( $no_nonce['lunara_entity_fields_nonce'] );
+$no_nonce['lunara_entity']['category'] = 'Overwritten';
+lunara_entity_admin_save( 40, $no_nonce );
+lunara_box_same( array(), lunara_box_writes(), 'A Ledger Entry save with no nonce writes nothing.' );
+
+// A new Ledger Entry saved untouched stores no rows at all.
+$form = lunara_entity_admin_form( 41 );
+lunara_entity_admin_save( 41, $form );
+lunara_box_same( array(), lunara_box_writes(), 'A new, untouched entry writes nothing, not even an empty flag.' );
+
+// 12. Assets load only on the three edit screens.
+function lunara_entity_admin_enqueued( $hook, $post_type ) {
+	$GLOBALS['lunara_box_test']['enqueued'] = array();
+	$GLOBALS['lunara_box_test']['screen']   = (object) array( 'post_type' => $post_type, 'base' => 'post' );
+	Lunara_Entity_Admin::enqueue_assets( $hook );
+	return array_column( $GLOBALS['lunara_box_test']['enqueued'], 0 );
+}
+lunara_box_same( array( 'media', 'style', 'script', 'data' ), lunara_entity_admin_enqueued( 'post.php', 'movie' ), 'The Film Dossier screen loads the Media Library, the stylesheet and the script.' );
+lunara_box_same( array( 'style', 'script', 'data' ), lunara_entity_admin_enqueued( 'post-new.php', 'person' ), 'The Talent Profile screen loads the stylesheet and the script.' );
+lunara_box_same( array( 'style', 'script', 'data' ), lunara_entity_admin_enqueued( 'post.php', 'ledger_entry' ), 'The Ledger Entry screen loads the stylesheet and the script.' );
+lunara_box_same( array(), lunara_entity_admin_enqueued( 'post.php', 'page' ), 'Another edit screen loads nothing.' );
+lunara_box_same( array(), lunara_entity_admin_enqueued( 'edit.php', 'movie' ), 'The Film Dossier list loads nothing.' );
+lunara_box_same( array(), lunara_entity_admin_enqueued( 'index.php', '' ), 'The dashboard loads nothing.' );
+foreach ( array( 'assets/js/lunara-meta-fields.js', 'assets/css/lunara-meta-fields.css' ) as $asset ) {
+	lunara_box_true( is_file( LUNARA_CORE_DIR . $asset ), 'The enqueued file must ship: ' . $asset );
+}
+
+// 13. The picker search needs its nonce and the right to edit the post. It only reads.
+function lunara_entity_admin_search( $post ) {
+	$GLOBALS['lunara_box_test']['json']    = array();
+	$GLOBALS['lunara_box_test']['queries'] = array();
+	lunara_box_reset_writes();
+	$_POST = $post;
+	Lunara_Entity_Admin::ajax_post_search();
+	$_POST = array();
+	return $GLOBALS['lunara_box_test']['json'][0] ?? array();
+}
+$GLOBALS['lunara_box_test']['found'] = array( 31, 20, 33 );
+$request                             = array( 'nonce' => 'valid:lunara_entity_post_search', 'post_id' => '20', 'post_type' => 'person', 'term' => 'gre' );
+$answer                              = lunara_entity_admin_search( $request );
+lunara_box_same( 'success', $answer[0], 'A valid search succeeds.' );
+lunara_box_same( array( 31, 33 ), array_column( $answer[1]['posts'], 'id' ), 'Only posts of the asked type are offered.' );
+lunara_box_same( 'Greta Gerwig', $answer[1]['posts'][0]['label'], 'A result carries a readable label.' );
+lunara_box_same( 'person', $GLOBALS['lunara_box_test']['queries'][0]['post_type'], 'The search is limited to the asked post type.' );
+lunara_box_same( 'gre', $GLOBALS['lunara_box_test']['queries'][0]['s'], 'A name is a title search.' );
+lunara_box_same( array(), lunara_box_writes(), 'A search writes nothing.' );
+
+$GLOBALS['lunara_box_test']['found'] = array( 25 );
+$answer                              = lunara_entity_admin_search( array( 'nonce' => 'valid:lunara_entity_post_search', 'post_id' => '40', 'post_type' => 'movie', 'term' => 'TT3281548' ) );
+lunara_box_same( 'Little Women - Draft', $answer[1]['posts'][0]['label'], 'A draft Film Dossier is offered and marked as a draft.' );
+lunara_box_true( ! isset( $GLOBALS['lunara_box_test']['queries'][0]['s'] ), 'An IMDb ID is an identity lookup, not a title search.' );
+lunara_box_same( array( 'tt3281548', 'tt3281548' ), array_column( array_filter( $GLOBALS['lunara_box_test']['queries'][0]['meta_query'], 'is_array' ), 'value' ), 'The identity lookup uses the lower-case IMDb ID on both identity keys.' );
+
+lunara_box_same( array(), lunara_entity_admin_search( array( 'nonce' => 'valid:lunara_entity_post_search', 'post_id' => '20', 'post_type' => 'person', 'term' => 'g' ) )[1]['posts'], 'A one-letter search returns nothing.' );
+lunara_box_same( array(), $GLOBALS['lunara_box_test']['queries'], 'A one-letter search runs no query.' );
+
+$GLOBALS['lunara_box_test']['caps']['edit_post'] = false;
+$answer                                          = lunara_entity_admin_search( $request );
+lunara_box_same( array( 'error', 403 ), array( $answer[0], $answer[2] ), 'A user who cannot edit the post gets no results.' );
+$GLOBALS['lunara_box_test']['caps'] = array();
+$answer                             = lunara_entity_admin_search( array_merge( $request, array( 'post_type' => 'page' ) ) );
+lunara_box_same( array( 'error', 403 ), array( $answer[0], $answer[2] ), 'Only Film Dossiers and Talent Profiles can be searched.' );
+$answer = lunara_entity_admin_search( array_merge( $request, array( 'post_id' => '99' ) ) );
+lunara_box_same( array( 'error', 403 ), array( $answer[0], $answer[2] ), 'The search only answers from an entity edit screen.' );
+$refused = false;
+try {
+	lunara_entity_admin_search( array_merge( $request, array( 'nonce' => 'stale' ) ) );
+} catch ( RuntimeException $error ) {
+	$refused = true;
+}
+$_POST = array();
+lunara_box_true( $refused, 'A search with a bad nonce is refused before anything runs.' );
+
+// 14. An autosave changes nothing. Checked last: the constant cannot be removed.
+define( 'DOING_AUTOSAVE', true );
+$before = lunara_entity_admin_meta( 20 );
+lunara_entity_admin_save( 20, $changed );
+lunara_box_same( array(), lunara_box_writes(), 'An autosave writes nothing.' );
+lunara_box_same( $before, lunara_entity_admin_meta( 20 ), 'An autosave leaves the data intact.' );
+
+echo 'Entity admin regression checks passed (' . $GLOBALS['lunara_box_test']['checks'] . " assertions).\n";

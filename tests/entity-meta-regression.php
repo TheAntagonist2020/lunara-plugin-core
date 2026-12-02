@@ -276,9 +276,12 @@ lunara_entity_meta_true( ! Lunara_Entity_Meta::set_rows( 20, 'runtime', array() 
 // 5. Registration: the sanitizer runs for every writer of a registered key.
 Lunara_Entity_Meta::init();
 lunara_entity_meta_same(
-	array( array( 'init', array( 'Lunara_Entity_Meta', 'register' ), 30 ) ),
+	array(
+		array( 'init', array( 'Lunara_Entity_Meta', 'register' ), 30 ),
+		array( 'pre_get_posts', array( 'Lunara_Entity_Meta', 'normalize_relationship_query' ), 10 ),
+	),
 	$GLOBALS['lunara_entity_meta_test']['actions'],
-	'The schema registers on init, after the post types.'
+	'The schema registers on init, after the post types. The relationship query repair runs before each query.'
 );
 Lunara_Entity_Meta::register();
 $registered = $GLOBALS['lunara_entity_meta_test']['registered'];
