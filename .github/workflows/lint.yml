@@ -83,6 +83,7 @@ jobs:
           node tests/review-draft-import-browser.js
           node tests/review-draft-editor-browser.js
           node tests/debrief-studio-browser.js
+          node tests/meta-fields-browser.js
 
       - name: Debrief data contracts
         run: php tests/debrief-contract-regression.php
