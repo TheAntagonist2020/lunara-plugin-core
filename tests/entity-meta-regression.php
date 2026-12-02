@@ -349,4 +349,48 @@ lunara_entity_meta_true( Lunara_Entity_Meta::set( 99, 'theme_echo_movie', 20 ), 
 lunara_entity_meta_same( 20, Lunara_Debrief_Contract::read_field( 99, 'theme_echo_movie' ), 'The contract reads the same row.' );
 lunara_entity_meta_same( '', Lunara_Entity_Meta::get( 99, 'debrief_status' ), 'A status that was never saved reads as empty, not as a default.' );
 
+// 7. The contract's own read_field() and write_field(): value, reference
+// row and readback, for the eight Studio keys on a Review and nothing else.
+$GLOBALS['lunara_entity_meta_test']['post_types'][98] = 'review';
+$GLOBALS['lunara_entity_meta_test']['meta'][98] = array(
+	// As the field plugin stored them: an integer relation, raw text.
+	'counter_program_movie' => 21,
+	'counter_program_note'  => 'Stored "raw" reason.',
+	'debrief_status'        => 'ready',
+);
+lunara_entity_meta_same( 21, Lunara_Debrief_Contract::read_field( 98, 'counter_program_movie' ), 'An existing relation reads as an integer ID.' );
+lunara_entity_meta_same( 'Stored "raw" reason.', Lunara_Debrief_Contract::read_field( 98, 'counter_program_note' ), 'An existing reason reads as stored.' );
+lunara_entity_meta_same( 'ready', Lunara_Debrief_Contract::read_field( 98, 'debrief_status' ), 'An existing status reads as stored.' );
+lunara_entity_meta_same( 0, Lunara_Debrief_Contract::read_field( 98, 'theme_echo_movie' ), 'A relation that was never saved reads as no film.' );
+lunara_entity_meta_same( '', Lunara_Debrief_Contract::read_field( 98, 'theme_echo_note' ), 'A reason that was never saved reads as empty.' );
+lunara_entity_meta_same( '', Lunara_Debrief_Contract::read_field( 98, '_lunara_score' ), 'A key outside the Studio is not readable here.' );
+lunara_entity_meta_same( '', Lunara_Debrief_Contract::read_field( 0, 'theme_echo_note' ), 'No Review, no value.' );
+
+lunara_entity_meta_true( Lunara_Debrief_Contract::write_field( 98, 'theme_echo_movie', 20 ), 'A relation must save.' );
+lunara_entity_meta_same( '20', get_post_meta( 98, 'theme_echo_movie' ), 'A relation is stored as its ID.' );
+lunara_entity_meta_same( 'field_lunara_review_theme_echo_movie', get_post_meta( 98, '_theme_echo_movie' ), 'A relation write stores its reference row.' );
+lunara_entity_meta_true( Lunara_Debrief_Contract::write_field( 98, 'theme_echo_note', "It's a <b>reason</b> \\ kept.\nLine two." ), 'A reason must save.' );
+lunara_entity_meta_same( "It's a reason \\ kept.\nLine two.", get_post_meta( 98, 'theme_echo_note' ), 'A reason keeps quotes, backslashes and line breaks, and loses markup.' );
+lunara_entity_meta_true( Lunara_Debrief_Contract::write_field( 98, 'debrief_status', 'published' ), 'A known status must save.' );
+lunara_entity_meta_same( 'published', get_post_meta( 98, 'debrief_status' ), 'A known status is stored.' );
+lunara_entity_meta_true( Lunara_Debrief_Contract::write_field( 98, 'debrief_status', 'archived' ), 'An unknown status saves as the default.' );
+lunara_entity_meta_same( Lunara_Debrief_Contract::STATUS_INCOMPLETE, get_post_meta( 98, 'debrief_status' ), 'An unknown status is stored as Incomplete.' );
+lunara_entity_meta_true( Lunara_Debrief_Contract::write_field( 98, 'theme_echo_movie', 0 ), 'Clearing a relation must save.' );
+lunara_entity_meta_same( '', get_post_meta( 98, 'theme_echo_movie' ), 'A cleared relation is stored as empty.' );
+lunara_entity_meta_same( 0, Lunara_Debrief_Contract::read_field( 98, 'theme_echo_movie' ), 'A cleared relation reads as no film.' );
+
+$before_refused = serialize( $GLOBALS['lunara_entity_meta_test']['meta'] );
+lunara_entity_meta_true( ! Lunara_Debrief_Contract::write_field( 20, 'theme_echo_note', 'On a Movie.' ), 'write_field() must refuse a post that is not a Review.' );
+lunara_entity_meta_true( ! Lunara_Debrief_Contract::write_field( 98, '_lunara_score', '5' ), 'write_field() must refuse a key outside the Studio.' );
+lunara_entity_meta_true( ! Lunara_Debrief_Contract::write_field( 98, 'release_year', '1999' ), 'write_field() must refuse another post type\'s field.' );
+lunara_entity_meta_true( ! Lunara_Debrief_Contract::write_field( 0, 'theme_echo_note', 'No Review.' ), 'write_field() must refuse a missing Review.' );
+lunara_entity_meta_same( $before_refused, serialize( $GLOBALS['lunara_entity_meta_test']['meta'] ), 'A refused write must store nothing.' );
+
+$GLOBALS['lunara_entity_meta_test']['fail_key'] = 'career_context_note';
+lunara_entity_meta_true( ! Lunara_Debrief_Contract::write_field( 98, 'career_context_note', 'Does not read back.' ), 'A write that does not read back must report failure.' );
+lunara_entity_meta_same( '', get_post_meta( 98, '_career_context_note' ), 'A failed write must not leave a reference row.' );
+$GLOBALS['lunara_entity_meta_test']['fail_key'] = '_career_context_note';
+lunara_entity_meta_true( ! Lunara_Debrief_Contract::write_field( 98, 'career_context_note', 'Reference does not read back.' ), 'A reference row that does not read back must report failure.' );
+$GLOBALS['lunara_entity_meta_test']['fail_key'] = '';
+
 echo 'Entity meta regression checks passed (' . $GLOBALS['lunara_entity_meta_test']['checks'] . " checks).\n";
