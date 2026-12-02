@@ -218,6 +218,20 @@ lunara_essay_save( 70, $form );
 lunara_box_same( array(), lunara_box_writes(), 'An untouched essay save writes nothing.' );
 lunara_box_same( $before, lunara_essay_meta( 70 ), 'An untouched essay save leaves every row as it was.' );
 
+// A browser sends textarea line breaks as CRLF. An essay stored with plain
+// line feeds is still untouched when its box is saved as shown.
+$GLOBALS['lunara_box_test']['post_types'][76] = 'post';
+$GLOBALS['lunara_box_test']['meta'][76]       = array(
+	'essay_modules'        => array( 'prose', 'pullquote' ),
+	'essay_modules_0_text' => "Line one.\n\nLine two.",
+	'essay_modules_1_quote' => "First line\nSecond line",
+	'essay_modules_1_attribution' => '',
+);
+$before = lunara_essay_meta( 76 );
+lunara_essay_save( 76, lunara_essay_form( 76 ) );
+lunara_box_same( array(), lunara_box_writes(), 'A line-ending difference alone is not a change.' );
+lunara_box_same( $before, lunara_essay_meta( 76 ), 'The essay stored with plain line feeds is left as it was.' );
+
 // 5. Round trip through the box: reorder, edit, remove and add.
 $modules = array_values( $form['lunara_essay_modules'] );
 $form['lunara_essay_modules'] = array(
