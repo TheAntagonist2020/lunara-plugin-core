@@ -7,8 +7,9 @@
  * write and expects a slashed $_POST, the way WordPress does.
  *
  * lunara_box_form() reads rendered box markup the way a browser submits it:
- * it skips <template> content and unticked boxes, and it sends textarea line
- * breaks as CRLF.
+ * it skips <template> content and unticked boxes, it drops the first line
+ * break of a textarea and sends the others as CRLF, it drops line breaks
+ * from a one-line input, and a stored entity comes back decoded.
  */
 
 define( 'ABSPATH', __DIR__ . '/' );
@@ -50,8 +51,10 @@ require __DIR__ . '/field-plugin-tripwire-fixture.php';
 function __( $text ) { ++$GLOBALS['lunara_box_test']['translations']; return $text; }
 function esc_html__( $text ) { ++$GLOBALS['lunara_box_test']['translations']; return htmlspecialchars( $text, ENT_QUOTES, 'UTF-8' ); }
 function esc_attr__( $text ) { ++$GLOBALS['lunara_box_test']['translations']; return htmlspecialchars( $text, ENT_QUOTES, 'UTF-8' ); }
-function esc_html( $text ) { return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8' ); }
-function esc_attr( $text ) { return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8' ); }
+// Like WordPress: esc_html() and esc_attr() leave an entity that is already
+// in the text as it is. esc_textarea() encodes it again.
+function esc_html( $text ) { return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8', false ); }
+function esc_attr( $text ) { return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8', false ); }
 function esc_textarea( $text ) { return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8' ); }
 // Like WordPress: a bad scheme is refused, and text with no scheme gets
 // "http://" in front. Code must not lean on this function to reject words.
@@ -80,6 +83,9 @@ function add_action( $hook, $callback, $priority = 10, $args = 1 ) { $GLOBALS['l
 function add_filter() {}
 function add_meta_box( $id, $title, $callback, $screen, $context = 'advanced', $priority = 'default' ) {
 	$GLOBALS['lunara_box_test']['meta_boxes'][ $screen ][ $id ] = compact( 'title', 'callback', 'context', 'priority' );
+}
+function remove_meta_box( $id, $screen, $context ) {
+	unset( $context, $GLOBALS['lunara_box_test']['meta_boxes'][ $screen ][ $id ] );
 }
 function current_user_can( $capability, $post_id = 0 ) {
 	unset( $post_id );
@@ -205,13 +211,24 @@ function lunara_box_form( $html ) {
 			$option  = $picked->length ? $picked->item( 0 ) : ( $options->length ? $options->item( 0 ) : null );
 			$value   = $option ? $option->getAttribute( 'value' ) : '';
 		} elseif ( 'textarea' === $node->nodeName ) {
-			$value = str_replace( "\n", "\r\n", str_replace( "\r\n", "\n", $node->textContent ) );
+			// A browser drops one line break right after the opening tag
+			// and sends every other line break as CRLF.
+			$value = str_replace( array( "\r\n", "\r" ), "\n", $node->textContent );
+			$value = str_replace( "\n", "\r\n", 0 === strpos( $value, "\n" ) ? substr( $value, 1 ) : $value );
 		} else {
 			$type = strtolower( $node->getAttribute( 'type' ) );
 			if ( in_array( $type, array( 'checkbox', 'radio' ), true ) && ! $node->hasAttribute( 'checked' ) ) {
 				continue;
 			}
 			$value = $node->getAttribute( 'value' );
+			// A browser drops every line break from a one-line input, and
+			// a date input that does not hold a date posts nothing.
+			if ( in_array( $type, array( 'text', 'date', '' ), true ) ) {
+				$value = str_replace( array( "\r", "\n" ), '', $value );
+			}
+			if ( 'date' === $type && ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $value ) ) {
+				$value = '';
+			}
 		}
 
 		$pairs[] = rawurlencode( $name ) . '=' . rawurlencode( $value );

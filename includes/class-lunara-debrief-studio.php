@@ -14,6 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once __DIR__ . '/class-lunara-debrief-contract.php';
+require_once __DIR__ . '/class-lunara-form-copy.php';
 
 final class Lunara_Debrief_Studio {
 
@@ -21,6 +22,7 @@ final class Lunara_Debrief_Studio {
     const NONCE_ACTION  = 'lunara_debrief_studio_save';
     const NONCE_NAME    = 'lunara_debrief_studio_nonce';
     const FIELD_NAME    = 'lunara_debrief_studio';
+    const COPY_NAME     = 'lunara_debrief_studio_copy';
     const SEARCH_ACTION = 'lunara_debrief_studio_movie_search';
     const MOVIE_HOOK    = 'lunara_debrief_studio_movie_field';
     const SEARCH_LIMIT  = 12;
@@ -63,6 +65,10 @@ final class Lunara_Debrief_Studio {
             'normal',
             'high'
         );
+
+        // WordPress's own Custom Fields box lists the Studio keys and posts
+        // every one back on each save, through the registered sanitizers.
+        remove_meta_box( 'postcustom', 'review', 'normal' );
     }
 
     /**
@@ -160,13 +166,16 @@ final class Lunara_Debrief_Studio {
             echo '</section>';
         }
         echo '</div>';
+
+        Lunara_Form_Copy::flush( self::COPY_NAME );
     }
 
     /**
      * Render one Studio field as a plain input.
      *
      * The wrapper keeps the field key in data-key. The Review Intake script
-     * finds the reason inputs and the preview by that key.
+     * finds the reason inputs and the preview by that key. Each control
+     * also adds its hidden copy. See Lunara_Form_Copy.
      *
      * @param array<string,mixed> $field     Field definition.
      * @param int                 $review_id Review ID.
@@ -177,6 +186,7 @@ final class Lunara_Debrief_Studio {
         $type    = (string) $field['type'];
         $id      = 'lunara-debrief-' . $name;
         $input   = self::FIELD_NAME . '[' . $name . ']';
+        $copy    = self::COPY_NAME . '[' . $name . ']';
         $value   = isset( $values[ $name ] ) ? $values[ $name ] : '';
         $role    = isset( $field['role'] ) ? (string) $field['role'] : '';
         $classes = array( 'lunara-debrief-field', 'lunara-debrief-field-' . $type );
@@ -200,17 +210,19 @@ final class Lunara_Debrief_Studio {
             echo '</div>';
         } elseif ( 'select' === $type ) {
             $current = '' !== (string) $value ? (string) $value : (string) $field['default'];
-            echo '<label class="lunara-debrief-label" for="' . esc_attr( $id ) . '">' . esc_html( $field['label'] ) . '</label>';
-            echo '<select id="' . esc_attr( $id ) . '" name="' . esc_attr( $input ) . '">';
+            $options = '';
             foreach ( $field['choices'] as $choice => $choice_label ) {
-                echo '<option value="' . esc_attr( $choice ) . '"' . ( (string) $choice === $current ? ' selected' : '' ) . '>' . esc_html( $choice_label ) . '</option>';
+                $options .= '<option value="' . esc_attr( $choice ) . '"' . ( (string) $choice === $current ? ' selected' : '' ) . '>' . esc_html( $choice_label ) . '</option>';
             }
-            echo '</select>';
+            echo '<label class="lunara-debrief-label" for="' . esc_attr( $id ) . '">' . esc_html( $field['label'] ) . '</label>';
+            echo '<select id="' . esc_attr( $id ) . '" name="' . esc_attr( $input ) . '" autocomplete="off">' . $options . '</select>';
+            Lunara_Form_Copy::select( $copy, $options );
         } elseif ( 'textarea' === $type ) {
             echo '<label class="lunara-debrief-label" for="' . esc_attr( $id ) . '">' . esc_html( $field['label'] ) . '</label>';
-            echo '<textarea id="' . esc_attr( $id ) . '" class="widefat" name="' . esc_attr( $input ) . '" rows="' . esc_attr( isset( $field['rows'] ) ? absint( $field['rows'] ) : 3 ) . '">' . esc_textarea( (string) $value ) . '</textarea>';
+            echo '<textarea id="' . esc_attr( $id ) . '" class="widefat" name="' . esc_attr( $input ) . '" rows="' . esc_attr( isset( $field['rows'] ) ? absint( $field['rows'] ) : 3 ) . '" autocomplete="off">' . esc_textarea( (string) $value ) . '</textarea>';
+            Lunara_Form_Copy::textarea( $copy, $value );
         } elseif ( 'movie' === $type ) {
-            self::render_movie_picker( $field, $id, $input, absint( $value ), $review_id );
+            self::render_movie_picker( $field, $id, $input, $copy, absint( $value ) );
         }
 
         if ( ! empty( $field['instructions'] ) ) {
@@ -249,27 +261,27 @@ final class Lunara_Debrief_Studio {
      * @param array<string,mixed> $field     Field definition.
      * @param string              $id        Element ID of the select.
      * @param string              $input     Input name.
+     * @param string              $copy      Name of the hidden copy.
      * @param int                 $movie_id  Saved Movie ID.
-     * @param int                 $review_id Review ID.
      */
-    private static function render_movie_picker( $field, $id, $input, $movie_id, $review_id ) {
-        unset( $review_id );
+    private static function render_movie_picker( $field, $id, $input, $copy, $movie_id ) {
         $search_id  = $id . '-search';
         $results_id = $id . '-results';
         $choice     = $movie_id ? self::movie_choice( $movie_id ) : array();
 
-        echo '<label class="lunara-debrief-label" for="' . esc_attr( $id ) . '">' . esc_html( $field['label'] ) . '</label>';
-        echo '<select id="' . esc_attr( $id ) . '" name="' . esc_attr( $input ) . '" data-lunara-debrief-movie>';
-        echo '<option value="">' . esc_html__( 'No film selected', 'lunara-core' ) . '</option>';
+        $options = '<option value="">' . esc_html__( 'No film selected', 'lunara-core' ) . '</option>';
         if ( ! empty( $choice ) ) {
-            echo '<option value="' . esc_attr( $choice['id'] ) . '" selected>' . esc_html( $choice['label'] ) . '</option>';
+            $options .= '<option value="' . esc_attr( $choice['id'] ) . '" selected>' . esc_html( $choice['label'] ) . '</option>';
         } elseif ( $movie_id ) {
-            // Keep a stored link the box cannot name, so an untouched save
-            // does not drop it unseen. The readiness check reports it.
+            // Show a stored link the box cannot name, so the editor sees
+            // it. The readiness check reports it.
             /* translators: %d: post ID. */
-            echo '<option value="' . esc_attr( $movie_id ) . '" selected>' . esc_html( sprintf( __( 'Missing Film Dossier #%d', 'lunara-core' ), $movie_id ) ) . '</option>';
+            $options .= '<option value="' . esc_attr( $movie_id ) . '" selected>' . esc_html( sprintf( __( 'Missing Film Dossier #%d', 'lunara-core' ), $movie_id ) ) . '</option>';
         }
-        echo '</select>';
+
+        echo '<label class="lunara-debrief-label" for="' . esc_attr( $id ) . '">' . esc_html( $field['label'] ) . '</label>';
+        echo '<select id="' . esc_attr( $id ) . '" name="' . esc_attr( $input ) . '" autocomplete="off" data-lunara-debrief-movie>' . $options . '</select>';
+        Lunara_Form_Copy::select( $copy, $options );
 
         echo '<label class="lunara-debrief-label lunara-debrief-search-label" for="' . esc_attr( $search_id ) . '">' . esc_html__( 'Find a Film Dossier', 'lunara-core' ) . '</label>';
         echo '<input type="search" id="' . esc_attr( $search_id ) . '" class="regular-text" form="' . esc_attr( $id . '-detached' ) . '" autocomplete="off" spellcheck="false" placeholder="' . esc_attr__( 'Title or IMDb ID, for example tt0068646', 'lunara-core' ) . '" aria-controls="' . esc_attr( $results_id ) . '" data-lunara-debrief-movie-search>';
@@ -390,8 +402,11 @@ final class Lunara_Debrief_Studio {
      * Returns at once when the Studio nonce is absent. A programmatic
      * wp_update_post() fires save_post with no form, and must change nothing.
      *
-     * Only a field the editor changed is cleaned and written. A field that
-     * comes back as the box showed it is left exactly as it is stored.
+     * The box prints a hidden copy of every control (Lunara_Form_Copy).
+     * Only a control the editor changed is cleaned and written. A control
+     * that comes back as its copy did is left exactly as it is stored,
+     * whatever is stored by then. A form without the copies is not complete
+     * and saves nothing.
      *
      * A native save cannot block the Review save. When the editor changed
      * the Studio and Ready or Published fails validation, the Debrief is
@@ -443,9 +458,14 @@ final class Lunara_Debrief_Studio {
             return;
         }
 
+        $copies = Lunara_Form_Copy::posted( self::COPY_NAME );
+        if ( null === $copies ) {
+            return;
+        }
+
         $raw     = wp_unslash( $_POST[ self::FIELD_NAME ] );
         $stored  = self::stored_values( $post_id );
-        $changed = self::changed_submission( $raw, $stored );
+        $changed = self::changed_submission( $raw, $copies );
 
         // A Review with no stored status shows Incomplete. Once the editor
         // changes the Studio, the status they saw is stored with the rest.
@@ -501,52 +521,26 @@ final class Lunara_Debrief_Studio {
     /**
      * The submitted Studio fields the editor changed, sanitized.
      *
-     * A field is unchanged when it comes back as the box showed it. A
-     * browser sends the line breaks of a text area as CRLF and drops one
-     * leading line break. That is not an edit. An unchanged field is not
-     * returned, so it is never cleaned and never written.
+     * A control that came back as its hidden copy did was not changed. It
+     * is not returned, so it is never cleaned and never written.
      *
      * @param mixed               $raw    Unslashed submission.
-     * @param array<string,mixed> $stored Stored values by field name.
+     * @param array<string,mixed> $copies Unslashed hidden copies, from Lunara_Form_Copy::posted().
      * @return array<string,mixed>
      */
-    public static function changed_submission( $raw, $stored ) {
+    public static function changed_submission( $raw, $copies ) {
         $changed = array();
         if ( ! is_array( $raw ) ) {
             return $changed;
         }
 
-        $fields = Lunara_Debrief_Contract::storage_fields();
         foreach ( self::sanitize_submission( $raw ) as $name => $value ) {
-            $definition = $fields[ $name ];
-            $posted     = (string) $raw[ $name ];
-            $current    = isset( $stored[ $name ] ) && is_scalar( $stored[ $name ] ) ? (string) $stored[ $name ] : '';
-
-            if ( 'id' === $definition['type'] ) {
-                $same = absint( $posted ) === absint( $current );
-            } elseif ( 'select' === $definition['type'] ) {
-                $same = $posted === ( '' !== $current ? $current : (string) $definition['default'] );
-            } else {
-                $same = self::comparable_text( $posted ) === self::comparable_text( $current );
-            }
-
-            if ( ! $same ) {
+            if ( ! Lunara_Form_Copy::is_untouched( $raw, $copies, $name ) ) {
                 $changed[ $name ] = $value;
             }
         }
 
         return $changed;
-    }
-
-    /**
-     * Text in the form a browser posts a text area back, for comparing.
-     *
-     * @param string $value Stored or posted text.
-     * @return string
-     */
-    private static function comparable_text( $value ) {
-        $value = str_replace( array( "\r\n", "\r" ), "\n", (string) $value );
-        return 0 === strpos( $value, "\n" ) ? substr( $value, 1 ) : $value;
     }
 
     /**

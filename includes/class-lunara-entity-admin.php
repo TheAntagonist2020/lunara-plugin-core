@@ -8,15 +8,17 @@
  * Save rules:
  * - A save with no box nonce changes nothing. A programmatic
  *   wp_update_post() fires save_post with no form.
- * - Only a field the box printed is saved. A field that was not posted is
- *   never blanked.
- * - A field is written only when its value changed. Most of this data is
- *   written by the Oscars Ledger graph builder, and an untouched save must
- *   leave it alone.
- * - A field that comes back exactly as the box showed it was not edited. It
- *   is not cleaned, not checked and not written, so an older value that
- *   today's rules would refuse stays as it is and raises no warning.
- * - In the row table, a cell that is already stored keeps its stored value.
+ * - The box prints a hidden copy of every control (Lunara_Form_Copy). A
+ *   control that comes back as its copy did was not edited. Its field is not
+ *   cleaned, not checked and not written, so an older value that today's
+ *   rules would refuse stays as it is and raises no warning. Most of this
+ *   data is written by the Oscars Ledger graph builder. A form that was
+ *   loaded before another writer changed the post cannot put the older
+ *   values back.
+ * - A form that arrives without the copies is not complete. Nothing is saved.
+ * - An edited field is written only when its value changed.
+ * - In an edited row table, a cell that is already stored keeps its stored
+ *   value. In an edited list, a link that is already stored is kept.
  * - An empty row table deletes the rows it owned and nothing else.
  *
  * These screens are private admin UI.
@@ -29,13 +31,14 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once __DIR__ . '/class-lunara-entity-meta.php';
+require_once __DIR__ . '/class-lunara-form-copy.php';
 
 final class Lunara_Entity_Admin {
 
     const NONCE_ACTION  = 'lunara_entity_fields_save';
     const NONCE_NAME    = 'lunara_entity_fields_nonce';
     const FIELD_NAME    = 'lunara_entity';
-    const PRESENT_NAME  = 'lunara_entity_present';
+    const COPY_NAME     = 'lunara_entity_copy';
     const SEARCH_ACTION = 'lunara_entity_post_search';
     const SEARCH_LIMIT  = 12;
     const SCRIPT_HANDLE = 'lunara-core-meta-fields';
@@ -107,6 +110,10 @@ final class Lunara_Entity_Admin {
             'normal',
             'high'
         );
+
+        // WordPress's own Custom Fields box lists these keys and posts every
+        // one back on each save, through the registered sanitizers.
+        remove_meta_box( 'postcustom', $post_type, 'normal' );
     }
 
     /**
@@ -206,6 +213,8 @@ final class Lunara_Entity_Admin {
             self::render_field( $post_id, $name, $definition );
         }
         echo '</div>';
+
+        Lunara_Form_Copy::flush( self::COPY_NAME );
     }
 
     /**
@@ -235,8 +244,7 @@ final class Lunara_Entity_Admin {
     /**
      * Render one field.
      *
-     * Each field prints a hidden marker with its name. The save handler
-     * only touches a field whose marker came back.
+     * Each control also adds its hidden copy. See Lunara_Form_Copy.
      *
      * @param int                 $post_id    Post ID.
      * @param string              $name       Field name.
@@ -246,34 +254,37 @@ final class Lunara_Entity_Admin {
         $type  = (string) $definition['type'];
         $id    = 'lunara-entity-' . $name;
         $input = self::FIELD_NAME . '[' . $name . ']';
+        $copy  = self::COPY_NAME . '[' . $name . ']';
         $value = $post_id ? Lunara_Entity_Meta::read_typed( $post_id, $name, $definition ) : self::blank_value( $definition );
         $label = (string) $definition['label'];
         $help  = self::help();
 
         echo '<div class="lunara-meta-field lunara-meta-field-' . esc_attr( $type ) . '" data-name="' . esc_attr( $name ) . '">';
-        echo '<input type="hidden" name="' . esc_attr( self::PRESENT_NAME ) . '[]" value="' . esc_attr( $name ) . '">';
 
         if ( 'ids' === $type ) {
-            self::render_multi_picker( $id, $input, $label, $definition, is_array( $value ) ? $value : array() );
+            self::render_multi_picker( $id, $input, $copy, $label, $definition, is_array( $value ) ? $value : array() );
         } elseif ( 'id' === $type && 'attachment' === ( isset( $definition['post_type'] ) ? $definition['post_type'] : '' ) ) {
             echo '<label class="lunara-meta-label" for="' . esc_attr( $id ) . '">' . esc_html( $label ) . '</label>';
-            self::render_image_input( $id, $input, absint( $value ), $label );
+            self::render_image_input( $id, $input, absint( $value ), $label, $copy );
         } elseif ( 'id' === $type ) {
-            self::render_single_picker( $id, $input, $label, $definition, absint( $value ) );
+            self::render_single_picker( $id, $input, $copy, $label, $definition, absint( $value ) );
         } elseif ( 'choices' === $type ) {
             echo '<fieldset class="lunara-meta-choices"><legend class="lunara-meta-label">' . esc_html( $label ) . '</legend>';
             foreach ( $definition['choices'] as $choice => $choice_label ) {
                 $choice_id = $id . '-' . $choice;
-                echo '<label for="' . esc_attr( $choice_id ) . '"><input type="checkbox" id="' . esc_attr( $choice_id ) . '" name="' . esc_attr( $input ) . '[]" value="' . esc_attr( $choice ) . '"' . ( in_array( (string) $choice, (array) $value, true ) ? ' checked' : '' ) . '> ' . esc_html( $choice_label ) . '</label>';
+                $ticked    = in_array( (string) $choice, (array) $value, true );
+                echo '<label for="' . esc_attr( $choice_id ) . '"><input type="checkbox" id="' . esc_attr( $choice_id ) . '" name="' . esc_attr( $input ) . '[]" value="' . esc_attr( $choice ) . '"' . ( $ticked ? ' checked' : '' ) . ' autocomplete="off"> ' . esc_html( $choice_label ) . '</label>';
+                Lunara_Form_Copy::checkbox( $copy . '[]', $choice, $ticked );
             }
             echo '</fieldset>';
         } elseif ( 'bool' === $type ) {
-            echo '<label class="lunara-meta-check" for="' . esc_attr( $id ) . '"><input type="checkbox" id="' . esc_attr( $id ) . '" name="' . esc_attr( $input ) . '" value="1"' . ( $value ? ' checked' : '' ) . '> ' . esc_html( $label ) . '</label>';
+            echo '<label class="lunara-meta-check" for="' . esc_attr( $id ) . '"><input type="checkbox" id="' . esc_attr( $id ) . '" name="' . esc_attr( $input ) . '" value="1"' . ( $value ? ' checked' : '' ) . ' autocomplete="off"> ' . esc_html( $label ) . '</label>';
+            Lunara_Form_Copy::checkbox( $copy, '1', (bool) $value );
         } elseif ( 'rows' === $type ) {
-            self::render_rows( $id, $input, $label, $definition, is_array( $value ) ? $value : array() );
+            self::render_rows( $id, $input, $copy, $label, $definition, is_array( $value ) ? $value : array() );
         } else {
             echo '<label class="lunara-meta-label" for="' . esc_attr( $id ) . '">' . esc_html( $label ) . '</label>';
-            self::render_scalar_input( $id, $input, $type, $value );
+            self::render_scalar_input( $id, $input, $copy, $type, $value );
         }
 
         if ( isset( $help[ $name ] ) ) {
@@ -291,68 +302,28 @@ final class Lunara_Entity_Admin {
      *
      * @param string $id    Element ID.
      * @param string $input Input name.
+     * @param string $copy  Name of the hidden copy.
      * @param string $type  Field type.
      * @param mixed  $value Stored value.
      */
-    private static function render_scalar_input( $id, $input, $type, $value ) {
-        $value = self::shown_value( $type, $value );
-        $attrs = ' type="text" class="regular-text"';
-
-        if ( 'ymd' === $type ) {
-            $attrs = ' type="date"';
-        } elseif ( 'number' === $type ) {
-            $attrs = ' type="text" class="small-text" inputmode="numeric"';
-        } elseif ( 'url' === $type ) {
-            $attrs = ' type="text" class="large-text" inputmode="url" spellcheck="false"';
-        }
-
-        echo '<input' . $attrs . ' id="' . esc_attr( $id ) . '" name="' . esc_attr( $input ) . '" value="' . esc_attr( $value ) . '" autocomplete="off">';
-    }
-
-    /**
-     * The text the box puts in the input of a one-value field.
-     *
-     * The save handler compares a posted value with this text to tell an
-     * edited field from an untouched one.
-     *
-     * @param string $type  Field type.
-     * @param mixed  $value Value from Lunara_Entity_Meta::read_typed().
-     * @return string
-     */
-    private static function shown_value( $type, $value ) {
-        if ( 'bool' === $type ) {
-            return $value ? '1' : '0';
-        }
-        if ( 'id' === $type ) {
-            $id = is_scalar( $value ) ? absint( $value ) : 0;
-            return $id ? (string) $id : '';
-        }
-
+    private static function render_scalar_input( $id, $input, $copy, $type, $value ) {
         $value = is_scalar( $value ) ? (string) $value : '';
+        $kind  = 'text';
+        $attrs = ' class="regular-text"';
+
         if ( 'ymd' === $type ) {
             // Stored as Ymd. A date input speaks Y-m-d.
-            return preg_match( '/^(\d{4})(\d{2})(\d{2})$/', $value, $parts ) ? $parts[1] . '-' . $parts[2] . '-' . $parts[3] : '';
+            $value = preg_match( '/^(\d{4})(\d{2})(\d{2})$/', $value, $parts ) ? $parts[1] . '-' . $parts[2] . '-' . $parts[3] : '';
+            $kind  = 'date';
+            $attrs = '';
+        } elseif ( 'number' === $type ) {
+            $attrs = ' class="small-text" inputmode="numeric"';
+        } elseif ( 'url' === $type ) {
+            $attrs = ' class="large-text" inputmode="url" spellcheck="false"';
         }
 
-        return $value;
-    }
-
-    /**
-     * Whether a posted value is the text the box showed.
-     *
-     * A browser drops line breaks from a one-line input, so they do not
-     * count as an edit.
-     *
-     * @param mixed  $submitted Posted value.
-     * @param string $shown     Text from shown_value().
-     * @return bool
-     */
-    private static function is_untouched( $submitted, $shown ) {
-        if ( ! is_scalar( $submitted ) ) {
-            return false;
-        }
-
-        return str_replace( array( "\r", "\n" ), '', (string) $submitted ) === str_replace( array( "\r", "\n" ), '', $shown );
+        echo '<input type="' . esc_attr( $kind ) . '"' . $attrs . ' id="' . esc_attr( $id ) . '" name="' . esc_attr( $input ) . '" value="' . esc_attr( $value ) . '" autocomplete="off">';
+        Lunara_Form_Copy::input( $copy, $value, $kind );
     }
 
     /**
@@ -366,9 +337,13 @@ final class Lunara_Entity_Admin {
      * @param string $input         Input name.
      * @param int    $attachment_id Stored attachment ID.
      * @param string $label         Field label, for the button names.
+     * @param string $copy          Name of the hidden copy. Empty prints none.
      */
-    public static function render_image_input( $id, $input, $attachment_id, $label ) {
+    public static function render_image_input( $id, $input, $attachment_id, $label, $copy = '' ) {
         $attachment_id = absint( $attachment_id );
+        if ( '' !== $copy ) {
+            Lunara_Form_Copy::input( $copy, $attachment_id ? (string) $attachment_id : '' );
+        }
         $preview       = $attachment_id && function_exists( 'wp_get_attachment_image' )
             ? (string) wp_get_attachment_image( $attachment_id, 'medium', false, array( 'alt' => '' ) )
             : '';
@@ -392,11 +367,12 @@ final class Lunara_Entity_Admin {
      *
      * @param string              $id         Element ID.
      * @param string              $input      Input name.
+     * @param string              $copy       Name of the hidden copy.
      * @param string              $label      Field label.
      * @param array<string,mixed> $definition Field definition.
      * @param array<int,int>      $ids        Stored post IDs.
      */
-    private static function render_multi_picker( $id, $input, $label, $definition, $ids ) {
+    private static function render_multi_picker( $id, $input, $copy, $label, $definition, $ids ) {
         $post_type = (string) $definition['post_type'];
 
         echo '<div class="lunara-meta-picker" data-lunara-picker data-multiple="1" data-post-type="' . esc_attr( $post_type ) . '" data-input-name="' . esc_attr( $input . '[]' ) . '">';
@@ -410,7 +386,8 @@ final class Lunara_Entity_Admin {
             $choice = self::post_choice( $picked_id, $post_type );
             /* translators: %d: post ID. */
             $text = empty( $choice ) ? sprintf( __( 'Missing post #%d', 'lunara-core' ), $picked_id ) : $choice['label'];
-            echo '<li data-lunara-picker-item><label><input type="checkbox" name="' . esc_attr( $input . '[]' ) . '" value="' . esc_attr( $picked_id ) . '" checked> <span data-lunara-picker-item-label>' . esc_html( $text ) . '</span></label> <span data-lunara-row-tools></span></li>';
+            echo '<li data-lunara-picker-item><label><input type="checkbox" name="' . esc_attr( $input . '[]' ) . '" value="' . esc_attr( $picked_id ) . '" checked autocomplete="off"> <span data-lunara-picker-item-label>' . esc_html( $text ) . '</span></label> <span data-lunara-row-tools></span></li>';
+            Lunara_Form_Copy::checkbox( $copy . '[]', $picked_id, true );
         }
         echo '</ul>';
         echo '<p class="description">' . esc_html__( 'Untick a name to remove it when you save.', 'lunara-core' ) . '</p>';
@@ -425,26 +402,28 @@ final class Lunara_Entity_Admin {
      *
      * @param string              $id         Element ID.
      * @param string              $input      Input name.
+     * @param string              $copy       Name of the hidden copy.
      * @param string              $label      Field label.
      * @param array<string,mixed> $definition Field definition.
      * @param int                 $picked_id  Stored post ID.
      */
-    private static function render_single_picker( $id, $input, $label, $definition, $picked_id ) {
+    private static function render_single_picker( $id, $input, $copy, $label, $definition, $picked_id ) {
         $post_type = (string) $definition['post_type'];
         $choice    = $picked_id ? self::post_choice( $picked_id, $post_type ) : array();
 
+        $options = '<option value="">' . esc_html__( 'None selected', 'lunara-core' ) . '</option>';
+        if ( ! empty( $choice ) ) {
+            $options .= '<option value="' . esc_attr( $choice['id'] ) . '" selected>' . esc_html( $choice['label'] ) . '</option>';
+        } elseif ( $picked_id ) {
+            // Show a stored link the box cannot name, so the editor sees it.
+            /* translators: %d: post ID. */
+            $options .= '<option value="' . esc_attr( $picked_id ) . '" selected>' . esc_html( sprintf( __( 'Missing post #%d', 'lunara-core' ), $picked_id ) ) . '</option>';
+        }
+
         echo '<div class="lunara-meta-picker" data-lunara-picker data-post-type="' . esc_attr( $post_type ) . '">';
         echo '<label class="lunara-meta-label" for="' . esc_attr( $id ) . '">' . esc_html( $label ) . '</label>';
-        echo '<select id="' . esc_attr( $id ) . '" name="' . esc_attr( $input ) . '" data-lunara-picker-select>';
-        echo '<option value="">' . esc_html__( 'None selected', 'lunara-core' ) . '</option>';
-        if ( ! empty( $choice ) ) {
-            echo '<option value="' . esc_attr( $choice['id'] ) . '" selected>' . esc_html( $choice['label'] ) . '</option>';
-        } elseif ( $picked_id ) {
-            // Keep a stored link the box cannot name, so a save does not drop it.
-            /* translators: %d: post ID. */
-            echo '<option value="' . esc_attr( $picked_id ) . '" selected>' . esc_html( sprintf( __( 'Missing post #%d', 'lunara-core' ), $picked_id ) ) . '</option>';
-        }
-        echo '</select>';
+        echo '<select id="' . esc_attr( $id ) . '" name="' . esc_attr( $input ) . '" autocomplete="off" data-lunara-picker-select>' . $options . '</select>';
+        Lunara_Form_Copy::select( $copy, $options );
         self::render_search( $id, $post_type );
         echo '</div>';
     }
@@ -475,11 +454,12 @@ final class Lunara_Entity_Admin {
      *
      * @param string                         $id         Element ID.
      * @param string                         $input      Input name.
+     * @param string                         $copy       Name of the hidden copy.
      * @param string                         $label      Field label.
      * @param array<string,mixed>            $definition Row-list definition.
      * @param array<int,array<string,mixed>> $rows       Stored rows.
      */
-    private static function render_rows( $id, $input, $label, $definition, $rows ) {
+    private static function render_rows( $id, $input, $copy, $label, $definition, $rows ) {
         $subs   = $definition['sub_fields'];
         $rows   = array_values( $rows );
         $rows[] = array();
@@ -493,7 +473,7 @@ final class Lunara_Entity_Admin {
         echo '<th scope="col">' . esc_html__( 'Row', 'lunara-core' ) . '</th>';
         echo '</tr></thead><tbody data-lunara-rows-body data-lunara-sortable>';
         foreach ( $rows as $index => $row ) {
-            self::render_row( $input, (string) $index, $subs, is_array( $row ) ? $row : array() );
+            self::render_row( $input, (string) $index, $subs, is_array( $row ) ? $row : array(), $copy );
         }
         echo '</tbody></table>';
         echo '<p><button type="button" class="button" hidden data-lunara-rows-add>' . esc_html__( 'Add provider', 'lunara-core' ) . '</button> ';
@@ -511,23 +491,30 @@ final class Lunara_Entity_Admin {
      * @param string                            $index Row index, or the template placeholder.
      * @param array<string,array<string,mixed>> $subs  Sub-field definitions.
      * @param array<string,mixed>               $row   Stored row.
+     * @param string                            $copy  Name of the table's hidden copy. Empty prints none.
      */
-    private static function render_row( $input, $index, $subs, $row ) {
+    private static function render_row( $input, $index, $subs, $row, $copy = '' ) {
         echo '<tr data-lunara-row>';
         foreach ( $subs as $sub => $sub_definition ) {
-            $name  = $input . '[' . $index . '][' . $sub . ']';
-            $value = isset( $row[ $sub ] ) && is_scalar( $row[ $sub ] ) ? (string) $row[ $sub ] : '';
+            $name      = $input . '[' . $index . '][' . $sub . ']';
+            $copy_name = $copy . '[' . $index . '][' . $sub . ']';
+            $value     = isset( $row[ $sub ] ) && is_scalar( $row[ $sub ] ) ? (string) $row[ $sub ] : '';
             echo '<td>';
             if ( 'select' === $sub_definition['type'] ) {
-                echo '<select name="' . esc_attr( $name ) . '" aria-label="' . esc_attr( $sub_definition['label'] ) . '">';
-                echo '<option value="">' . esc_html__( 'Choose', 'lunara-core' ) . '</option>';
+                $options = '<option value="">' . esc_html__( 'Choose', 'lunara-core' ) . '</option>';
                 foreach ( $sub_definition['choices'] as $choice => $choice_label ) {
-                    echo '<option value="' . esc_attr( $choice ) . '"' . ( (string) $choice === $value ? ' selected' : '' ) . '>' . esc_html( $choice_label ) . '</option>';
+                    $options .= '<option value="' . esc_attr( $choice ) . '"' . ( (string) $choice === $value ? ' selected' : '' ) . '>' . esc_html( $choice_label ) . '</option>';
                 }
-                echo '</select>';
+                echo '<select name="' . esc_attr( $name ) . '" aria-label="' . esc_attr( $sub_definition['label'] ) . '" autocomplete="off">' . $options . '</select>';
+                if ( '' !== $copy ) {
+                    Lunara_Form_Copy::select( $copy_name, $options );
+                }
             } else {
                 $mode = 'url' === $sub_definition['type'] ? ' inputmode="url" spellcheck="false"' : '';
                 echo '<input type="text" class="widefat" name="' . esc_attr( $name ) . '" value="' . esc_attr( $value ) . '" aria-label="' . esc_attr( $sub_definition['label'] ) . '" autocomplete="off"' . $mode . '>';
+                if ( '' !== $copy ) {
+                    Lunara_Form_Copy::input( $copy_name, $value );
+                }
             }
             echo '</td>';
         }
@@ -699,20 +686,19 @@ final class Lunara_Entity_Admin {
             return;
         }
 
-        $present = isset( $_POST[ self::PRESENT_NAME ] ) && is_array( $_POST[ self::PRESENT_NAME ] )
-            ? array_map( 'sanitize_key', array_filter( wp_unslash( $_POST[ self::PRESENT_NAME ] ), 'is_scalar' ) )
-            : array();
-        $raw     = isset( $_POST[ self::FIELD_NAME ] ) && is_array( $_POST[ self::FIELD_NAME ] )
+        // The hidden copies are the last thing the box prints. Without them
+        // the form is not complete, and nothing can be told from it.
+        $copies = Lunara_Form_Copy::posted( self::COPY_NAME );
+        if ( null === $copies ) {
+            return;
+        }
+        $raw = isset( $_POST[ self::FIELD_NAME ] ) && is_array( $_POST[ self::FIELD_NAME ] )
             ? wp_unslash( $_POST[ self::FIELD_NAME ] )
             : array();
 
         $messages = array();
         foreach ( $schema[ $post_type ] as $name => $definition ) {
-            if ( ! in_array( $name, $present, true ) ) {
-                continue;
-            }
-
-            $message = self::save_field( $post_id, $name, $definition, $raw );
+            $message = self::save_field( $post_id, $name, $definition, $raw, $copies );
             if ( '' !== $message ) {
                 $messages[] = $message;
             }
@@ -733,43 +719,48 @@ final class Lunara_Entity_Admin {
      * @param string              $name       Field name.
      * @param array<string,mixed> $definition Field definition.
      * @param array<string,mixed> $raw        Unslashed submission.
+     * @param array<string,mixed> $copies     Unslashed hidden copies.
      * @return string A message for the editor, or '' when all is well.
      */
-    private static function save_field( $post_id, $name, $definition, $raw ) {
-        $type   = (string) $definition['type'];
-        $label  = (string) $definition['label'];
-        $posted = array_key_exists( $name, $raw );
+    private static function save_field( $post_id, $name, $definition, $raw, $copies ) {
+        $type  = (string) $definition['type'];
+        $label = (string) $definition['label'];
 
-        // A list, a tick box and a table post nothing when they are empty.
-        // A text input always posts. If it is missing, leave the field alone.
-        if ( ! $posted && ! in_array( $type, array( 'ids', 'choices', 'bool', 'rows' ), true ) ) {
+        if ( 'rows' === $type ) {
+            $rows = self::filled_rows( isset( $raw[ $name ] ) ? $raw[ $name ] : null );
+            if ( self::filled_rows( isset( $copies[ $name ] ) ? $copies[ $name ] : null ) === $rows ) {
+                return '';
+            }
+            return self::save_rows( $post_id, $name, $definition, array_values( $rows ) );
+        }
+
+        // The control came back as its copy did. It was not edited.
+        if ( Lunara_Form_Copy::is_untouched( $raw, $copies, $name ) ) {
+            return '';
+        }
+
+        // A list and a tick box post nothing when they are empty. A text
+        // input always posts. If it is missing, leave the field alone.
+        $posted = array_key_exists( $name, $raw );
+        if ( ! $posted && ! in_array( $type, array( 'ids', 'choices', 'bool' ), true ) ) {
             return '';
         }
 
         $submitted = $posted ? $raw[ $name ] : self::blank_value( $definition );
-
-        if ( 'rows' === $type ) {
-            return self::save_rows( $post_id, $name, $definition, is_array( $submitted ) ? array_values( $submitted ) : array() );
-        }
-
-        if ( in_array( $type, array( 'ids', 'choices' ), true ) ) {
-            if ( ! is_array( $submitted ) ) {
-                return '';
-            }
-        } elseif ( ! is_scalar( $submitted ) ) {
-            return '';
-        } elseif ( self::is_untouched( $submitted, self::shown_value( $type, Lunara_Entity_Meta::read_typed( $post_id, $name, $definition ) ) ) ) {
-            // The field came back as the box showed it. It was not edited.
+        if ( in_array( $type, array( 'ids', 'choices' ), true ) ? ! is_array( $submitted ) : ! is_scalar( $submitted ) ) {
             return '';
         }
 
         $clean = Lunara_Entity_Meta::sanitize_value( $submitted, $definition );
 
         if ( 'ids' === $type ) {
-            // Keep only posts of the right type. A deleted post drops out.
-            $kept = array();
+            // A new link must be a post of the right type. A link that is
+            // already stored is kept, also when its post is gone. The
+            // editor removes it by unticking it.
+            $stored = array_map( 'strval', (array) Lunara_Entity_Meta::read_typed( $post_id, $name, $definition ) );
+            $kept   = array();
             foreach ( $clean as $related_id ) {
-                if ( $definition['post_type'] === get_post_type( (int) $related_id ) ) {
+                if ( in_array( (string) $related_id, $stored, true ) || $definition['post_type'] === get_post_type( (int) $related_id ) ) {
                     $kept[] = $related_id;
                 }
             }
@@ -806,7 +797,27 @@ final class Lunara_Entity_Admin {
     }
 
     /**
-     * Save the row table.
+     * The posted rows that hold a value, under their posted keys.
+     *
+     * The box always prints one blank row, and the script can add more. A
+     * blank row is not an edit.
+     *
+     * @param mixed $rows Unslashed posted rows, or their hidden copies.
+     * @return array<int|string,array<string,mixed>>
+     */
+    private static function filled_rows( $rows ) {
+        $filled = array();
+        foreach ( is_array( $rows ) ? $rows : array() as $key => $row ) {
+            if ( is_array( $row ) && '' !== implode( '', array_filter( $row, 'is_scalar' ) ) ) {
+                $filled[ $key ] = $row;
+            }
+        }
+
+        return $filled;
+    }
+
+    /**
+     * Save the edited row table.
      *
      * A cell that is already stored keeps its stored value. Only a new or
      * changed cell is cleaned. The table is written only when a row changed.

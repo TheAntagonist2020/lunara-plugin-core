@@ -21,6 +21,9 @@ define( 'LUNARA_CORE_DIR', plugin_dir_path( __FILE__ ) );
 define( 'LUNARA_CORE_URL', plugin_dir_url( __FILE__ ) );
 
 require_once LUNARA_CORE_DIR . 'includes/class-lunara-review-metadata.php';
+// The hidden copy of each editor control. It tells an edited control from
+// an untouched one.
+require_once LUNARA_CORE_DIR . 'includes/class-lunara-form-copy.php';
 // Native storage for Film Dossier, Talent, Ledger Entry and Debrief Studio
 // fields. It registers the existing meta keys; it migrates nothing.
 require_once LUNARA_CORE_DIR . 'includes/class-lunara-entity-meta.php';
@@ -455,34 +458,46 @@ final class Lunara_Core {
         <div class="lunara-meta-row">
             <div class="lunara-meta-field">
                 <label for="lunara_score"><?php esc_html_e( 'Score (0-5, use .5 for half stars)', 'lunara-core' ); ?></label>
-                <input type="text" id="lunara_score" name="lunara_score" value="<?php echo esc_attr( $score ); ?>" placeholder="4.5">
+                <input type="text" id="lunara_score" name="lunara_score" value="<?php echo esc_attr( $score ); ?>" placeholder="4.5" autocomplete="off">
                 <p class="description"><?php esc_html_e( 'Examples: 4, 4.5, 5 -> four, four-and-a-half, and five stars.', 'lunara-core' ); ?></p>
             </div>
 
             <div class="lunara-meta-field">
                 <label for="lunara_year"><?php esc_html_e( 'Year Released', 'lunara-core' ); ?></label>
-                <select id="lunara_year" name="lunara_year">
-                    <option value=""><?php esc_html_e( '— Select Year —', 'lunara-core' ); ?></option>
-                    <?php
-                    $current_year = (int) gmdate( 'Y' ) + 2;
-                    for ( $y = $current_year; $y >= 1920; $y-- ) :
-                        ?>
-                        <option value="<?php echo esc_attr( $y ); ?>" <?php selected( (string) $year, (string) $y ); ?>><?php echo esc_html( $y ); ?></option>
-                    <?php endfor; ?>
-                </select>
+                <?php
+                // A stored year the list does not offer is printed as an
+                // extra option, so the editor sees it.
+                $year_options = '<option value="">' . esc_html__( '— Select Year —', 'lunara-core' ) . '</option>';
+                $year_offered = '' === (string) $year;
+                for ( $y = (int) gmdate( 'Y' ) + 2; $y >= 1920; $y-- ) {
+                    $year_offered  = $year_offered || (string) $year === (string) $y;
+                    $year_options .= '<option value="' . esc_attr( $y ) . '"' . ( (string) $year === (string) $y ? ' selected' : '' ) . '>' . esc_html( $y ) . '</option>';
+                }
+                if ( ! $year_offered ) {
+                    $year_options .= '<option value="' . esc_attr( $year ) . '" selected>' . esc_html( $year ) . '</option>';
+                }
+                ?>
+                <select id="lunara_year" name="lunara_year" autocomplete="off"><?php echo $year_options; // Escaped above. ?></select>
             </div>
         </div>
 
         <div class="lunara-meta-field">
             <label for="lunara_imdb_title_id"><?php esc_html_e( 'IMDb Title ID (for this review)', 'lunara-core' ); ?></label>
-            <input type="text" id="lunara_imdb_title_id" name="lunara_imdb_title_id" value="<?php echo esc_attr( $imdb_review_id ); ?>" placeholder="tt1234567">
+            <input type="text" id="lunara_imdb_title_id" name="lunara_imdb_title_id" value="<?php echo esc_attr( $imdb_review_id ); ?>" placeholder="tt1234567" autocomplete="off">
             <p class="description"><?php esc_html_e( 'Connects this review to the Oscars database film page.', 'lunara-core' ); ?></p>
         </div>
 
         <div class="lunara-meta-field">
             <label for="lunara_where"><?php esc_html_e( 'Where to Watch', 'lunara-core' ); ?></label>
-            <input type="text" id="lunara_where" name="lunara_where" value="<?php echo esc_attr( $where ); ?>" placeholder="Netflix, Max, Theaters">
+            <input type="text" id="lunara_where" name="lunara_where" value="<?php echo esc_attr( $where ); ?>" placeholder="Netflix, Max, Theaters" autocomplete="off">
         </div>
+        <?php
+        // A hidden copy of each control above. See Lunara_Form_Copy.
+        Lunara_Form_Copy::input( Lunara_Form_Copy::REVIEW_CONTROLS . '[lunara_score]', $score );
+        Lunara_Form_Copy::select( Lunara_Form_Copy::REVIEW_CONTROLS . '[lunara_year]', $year_options );
+        Lunara_Form_Copy::input( Lunara_Form_Copy::REVIEW_CONTROLS . '[lunara_imdb_title_id]', $imdb_review_id );
+        Lunara_Form_Copy::input( Lunara_Form_Copy::REVIEW_CONTROLS . '[lunara_where]', $where );
+        ?>
 
         <?php if ( ! class_exists( 'Lunara_Debrief_Studio' ) || ! Lunara_Debrief_Studio::is_available() ) : ?>
         <div class="lunara-meta-section">
@@ -490,23 +505,26 @@ final class Lunara_Core {
 
             <div class="lunara-meta-field">
                 <label for="lunara_theme_echo"><?php esc_html_e( 'Echo', 'lunara-core' ); ?></label>
-                <input type="text" id="lunara_theme_echo" name="lunara_theme_echo" value="<?php echo esc_attr( $theme_echo ); ?>" placeholder="Film that shares thematic DNA">
+                <input type="text" id="lunara_theme_echo" name="lunara_theme_echo" value="<?php echo esc_attr( $theme_echo ); ?>" placeholder="Film that shares thematic DNA" autocomplete="off">
                 <p class="description"><?php esc_html_e( 'Optionally append a tt-id or IMDb URL for direct links.', 'lunara-core' ); ?></p>
             </div>
 
             <div class="lunara-meta-field">
                 <label for="lunara_counter_program"><?php esc_html_e( 'Counter', 'lunara-core' ); ?></label>
-                <input type="text" id="lunara_counter_program" name="lunara_counter_program" value="<?php echo esc_attr( $counter ); ?>" placeholder="Film that offers opposing perspective">
+                <input type="text" id="lunara_counter_program" name="lunara_counter_program" value="<?php echo esc_attr( $counter ); ?>" placeholder="Film that offers opposing perspective" autocomplete="off">
                 <p class="description"><?php esc_html_e( 'Optionally append a tt-id or IMDb URL for direct links.', 'lunara-core' ); ?></p>
             </div>
 
             <div class="lunara-meta-field">
                 <label for="lunara_career_context"><?php esc_html_e( 'Context (Optional)', 'lunara-core' ); ?></label>
-                <input type="text" id="lunara_career_context" name="lunara_career_context" value="<?php echo esc_attr( $craft ); ?>" placeholder="Film that clarifies this artist's career or creative trajectory">
+                <input type="text" id="lunara_career_context" name="lunara_career_context" value="<?php echo esc_attr( $craft ); ?>" placeholder="Film that clarifies this artist's career or creative trajectory" autocomplete="off">
                 <p class="description"><?php esc_html_e( 'Optionally append a tt-id or IMDb URL for direct links.', 'lunara-core' ); ?></p>
             </div>
 
             <?php
+            Lunara_Form_Copy::input( Lunara_Form_Copy::REVIEW_CONTROLS . '[lunara_theme_echo]', $theme_echo );
+            Lunara_Form_Copy::input( Lunara_Form_Copy::REVIEW_CONTROLS . '[lunara_counter_program]', $counter );
+            Lunara_Form_Copy::input( Lunara_Form_Copy::REVIEW_CONTROLS . '[lunara_career_context]', $craft );
             if ( function_exists( 'lunara_render_pair_it_with_admin_preview' ) ) {
                 echo lunara_render_pair_it_with_admin_preview(
                     $post->ID,
@@ -546,10 +564,17 @@ final class Lunara_Core {
             </div>
         </div>
         <?php
+        Lunara_Form_Copy::flush( Lunara_Form_Copy::REVIEW_CONTROLS );
     }
 
     /**
      * Persist review debrief fields.
+     *
+     * The score, year, IMDb ID and Where to Watch inputs each have a hidden
+     * copy (Lunara_Form_Copy). An input that comes back as its copy did was
+     * not edited and is not written, whatever is stored by then. So Review
+     * Intake can fill a field while an older form is still open, and only a
+     * field the editor emptied is recorded as a deliberate clear.
      *
      * @param int $post_id Review post ID.
      */
@@ -566,24 +591,24 @@ final class Lunara_Core {
             return;
         }
 
-        if ( ! current_user_can( 'edit_post', $post_id ) ) {
+        if ( ! Lunara_Form_Copy::is_form_of( $post_id ) || ! current_user_can( 'edit_post', $post_id ) ) {
             return;
         }
 
         // Review Intake strips a pasted inline Debrief with its own
         // wp_update_post(). That fires this hook a second time with the same
-        // form. The form was handled already, and its values are older than
-        // the fields the harvest has just filled.
+        // form. The form was handled already.
         if ( class_exists( 'Lunara_Review_Draft_Import_Admin', false ) && Lunara_Review_Draft_Import_Admin::is_harvesting() ) {
             return;
         }
 
-        // An empty input over a field that already reads as empty is not an
-        // edit. It is not written, so it is not recorded as a deliberate
-        // clear and Review Intake can still fill the field.
+        // A form without the copies is not complete. Its Review fields are
+        // left alone.
+        $copies = Lunara_Form_Copy::posted( Lunara_Form_Copy::REVIEW_CONTROLS );
+        $posted = wp_unslash( $_POST );
         foreach ( array( 'lunara_score', 'lunara_year', 'lunara_imdb_title_id', 'lunara_where', 'lunara_theme_echo', 'lunara_counter_program' ) as $field ) {
-            if ( isset( $_POST[ $field ] ) && is_scalar( $_POST[ $field ] ) && ! Lunara_Review_Metadata::is_unedited_empty( $post_id, '_' . $field, wp_unslash( $_POST[ $field ] ) ) ) {
-                Lunara_Review_Metadata::write( $post_id, '_' . $field, wp_unslash( $_POST[ $field ] ) );
+            if ( null !== $copies && isset( $posted[ $field ] ) && is_scalar( $posted[ $field ] ) && ! Lunara_Form_Copy::is_untouched( $posted, $copies, $field ) ) {
+                Lunara_Review_Metadata::write( $post_id, '_' . $field, $posted[ $field ] );
             }
         }
 
@@ -614,10 +639,10 @@ final class Lunara_Core {
             }
         }
 
-        if ( isset( $_POST['lunara_career_context'] ) && is_scalar( $_POST['lunara_career_context'] ) ) {
-            $career_context = sanitize_text_field( wp_unslash( $_POST['lunara_career_context'] ) );
-            if ( ! Lunara_Review_Metadata::is_unedited_empty( $post_id, '_lunara_career_context', $career_context )
-                && Lunara_Review_Metadata::write( $post_id, '_lunara_career_context', $career_context )
+        if ( isset( $posted['lunara_career_context'] ) && is_scalar( $posted['lunara_career_context'] ) ) {
+            if ( null !== $copies
+                && ! Lunara_Form_Copy::is_untouched( $posted, $copies, 'lunara_career_context' )
+                && Lunara_Review_Metadata::write( $post_id, '_lunara_career_context', sanitize_text_field( $posted['lunara_career_context'] ) )
             ) {
                 delete_post_meta( $post_id, '_lunara_craft_mirror' );
             }
@@ -653,18 +678,26 @@ final class Lunara_Core {
         $studio   = get_post_meta( $post->ID, '_lunara_studio', true );
         ?>
         <p><label for="lunara_director"><strong><?php esc_html_e( 'Director', 'lunara-core' ); ?></strong></label><br>
-        <input type="text" name="lunara_director" id="lunara_director" value="<?php echo esc_attr( $director ); ?>" style="width:100%;"></p>
+        <input type="text" name="lunara_director" id="lunara_director" value="<?php echo esc_attr( $director ); ?>" style="width:100%;" autocomplete="off"></p>
 
         <p><label for="lunara_runtime"><strong><?php esc_html_e( 'Runtime', 'lunara-core' ); ?></strong></label><br>
-        <input type="text" name="lunara_runtime" id="lunara_runtime" value="<?php echo esc_attr( $runtime ); ?>" placeholder="142 min" style="width:100%;"></p>
+        <input type="text" name="lunara_runtime" id="lunara_runtime" value="<?php echo esc_attr( $runtime ); ?>" placeholder="142 min" style="width:100%;" autocomplete="off"></p>
 
         <p><label for="lunara_studio"><strong><?php esc_html_e( 'Studio / Distributor', 'lunara-core' ); ?></strong></label><br>
-        <input type="text" name="lunara_studio" id="lunara_studio" value="<?php echo esc_attr( $studio ); ?>" style="width:100%;"></p>
+        <input type="text" name="lunara_studio" id="lunara_studio" value="<?php echo esc_attr( $studio ); ?>" style="width:100%;" autocomplete="off"></p>
         <?php
+        // A hidden copy of each control above. See Lunara_Form_Copy.
+        Lunara_Form_Copy::input( Lunara_Form_Copy::REVIEW_DETAILS . '[lunara_director]', is_scalar( $director ) ? (string) $director : '' );
+        Lunara_Form_Copy::input( Lunara_Form_Copy::REVIEW_DETAILS . '[lunara_runtime]', is_scalar( $runtime ) ? (string) $runtime : '' );
+        Lunara_Form_Copy::input( Lunara_Form_Copy::REVIEW_DETAILS . '[lunara_studio]', is_scalar( $studio ) ? (string) $studio : '' );
+        Lunara_Form_Copy::flush( Lunara_Form_Copy::REVIEW_DETAILS );
     }
 
     /**
      * Persist the supplemental review detail fields.
+     *
+     * Each input has a hidden copy (Lunara_Form_Copy). An input that comes
+     * back as its copy did was not edited and is not written.
      *
      * @param int $post_id Review post ID.
      */
@@ -681,7 +714,7 @@ final class Lunara_Core {
             return;
         }
 
-        if ( ! current_user_can( 'edit_post', $post_id ) ) {
+        if ( ! Lunara_Form_Copy::is_form_of( $post_id ) || ! current_user_can( 'edit_post', $post_id ) ) {
             return;
         }
 
@@ -691,9 +724,15 @@ final class Lunara_Core {
             return;
         }
 
+        $copies = Lunara_Form_Copy::posted( Lunara_Form_Copy::REVIEW_DETAILS );
+        if ( null === $copies ) {
+            return;
+        }
+
+        $posted = wp_unslash( $_POST );
         foreach ( array( 'lunara_director', 'lunara_runtime', 'lunara_studio' ) as $field ) {
-            if ( isset( $_POST[ $field ] ) ) {
-                update_post_meta( $post_id, '_' . $field, sanitize_text_field( wp_unslash( $_POST[ $field ] ) ) );
+            if ( isset( $posted[ $field ] ) && is_scalar( $posted[ $field ] ) && ! Lunara_Form_Copy::is_untouched( $posted, $copies, $field ) ) {
+                update_post_meta( $post_id, '_' . $field, wp_slash( sanitize_text_field( $posted[ $field ] ) ) );
             }
         }
     }

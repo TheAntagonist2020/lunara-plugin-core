@@ -95,8 +95,10 @@ function esc_html__( $text ) { return htmlspecialchars( $text, ENT_QUOTES, 'UTF-
 function esc_attr__( $text ) { return htmlspecialchars( $text, ENT_QUOTES, 'UTF-8' ); }
 function esc_html_e( $text ) { echo htmlspecialchars( $text, ENT_QUOTES, 'UTF-8' ); }
 function esc_attr_e( $text ) { echo htmlspecialchars( $text, ENT_QUOTES, 'UTF-8' ); }
-function esc_html( $text ) { return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8' ); }
-function esc_attr( $text ) { return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8' ); }
+// Like WordPress: esc_html() and esc_attr() leave an entity that is already
+// in the text as it is. esc_textarea() encodes it again.
+function esc_html( $text ) { return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8', false ); }
+function esc_attr( $text ) { return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8', false ); }
 function esc_textarea( $text ) { return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8' ); }
 function esc_url( $url ) { return htmlspecialchars( (string) $url, ENT_QUOTES, 'UTF-8' ); }
 function esc_url_raw( $url ) { return preg_match( '#^https?://#i', (string) $url ) ? (string) $url : ''; }
@@ -138,6 +140,9 @@ function do_action( $hook, ...$args ) {
 function post_type_exists( $post_type ) { return 'movie' === $post_type && $GLOBALS['lunara_studio_test']['movie_type']; }
 function add_meta_box( $id, $title, $callback, $screen = null, $context = 'advanced', $priority = 'default' ) {
     $GLOBALS['lunara_studio_test']['meta_boxes'][ $id ] = compact( 'title', 'callback', 'screen', 'context', 'priority' );
+}
+function remove_meta_box( $id, $screen, $context ) {
+    unset( $screen, $context, $GLOBALS['lunara_studio_test']['meta_boxes'][ $id ] );
 }
 function register_post_meta() { return true; }
 
@@ -252,9 +257,14 @@ function lunara_studio_assert_true( $condition, $message ) {
     }
 }
 
-/** Fire the Review editor's meta box hook and return the Studio box, if any. */
+/**
+ * Fire the Review editor's meta box hook and return the Studio box, if any.
+ *
+ * WordPress adds its own Custom Fields box before that hook.
+ */
 function lunara_studio_meta_box() {
     $GLOBALS['lunara_studio_test']['meta_boxes'] = array();
+    add_meta_box( 'postcustom', 'Custom Fields', 'post_custom_meta_box', 'review', 'normal', 'core' );
     do_action( 'add_meta_boxes_review', (object) array( 'ID' => 99 ) );
     return $GLOBALS['lunara_studio_test']['meta_boxes'][ Lunara_Debrief_Studio::META_BOX_ID ] ?? null;
 }
@@ -280,12 +290,61 @@ function lunara_studio_xpath( $html ) {
 }
 
 /**
+ * The Studio form of one Review, read the way a browser posts it.
+ *
+ * A select posts its selected option, or its first option. A text area
+ * loses one line break right after its opening tag and posts every other
+ * line break as CRLF. The hidden copies are read the same way.
+ *
+ * @param int $review_id Review ID.
+ * @return array<string,mixed> Unslashed request fields. Empty when the Studio is not on the screen.
+ */
+function lunara_studio_browser_form( $review_id ) {
+    if ( null === lunara_studio_meta_box() ) {
+        return array();
+    }
+
+    $query = $_GET;
+    $xpath = lunara_studio_xpath( lunara_studio_render( $review_id ) );
+    $_GET  = $query;
+    $pairs = array();
+    foreach ( $xpath->query( '//input[@name] | //select[@name] | //textarea[@name]' ) as $node ) {
+        $name = $node->getAttribute( 'name' );
+        if ( $node->hasAttribute( 'form' ) || $node->hasAttribute( 'disabled' )
+            || ( 0 !== strpos( $name, Lunara_Debrief_Studio::FIELD_NAME . '[' ) && 0 !== strpos( $name, Lunara_Debrief_Studio::COPY_NAME ) )
+        ) {
+            continue;
+        }
+        if ( 'select' === $node->nodeName ) {
+            $picked = $xpath->query( './/option[@selected]', $node );
+            $first  = $xpath->query( './/option', $node );
+            $value  = $picked->length ? $picked->item( 0 )->getAttribute( 'value' ) : $first->item( 0 )->getAttribute( 'value' );
+        } elseif ( 'textarea' === $node->nodeName ) {
+            $value = str_replace( array( "\r\n", "\r" ), "\n", $node->textContent );
+            $value = str_replace( "\n", "\r\n", 0 === strpos( $value, "\n" ) ? substr( $value, 1 ) : $value );
+        } else {
+            $value = $node->getAttribute( 'value' );
+        }
+        $pairs[] = rawurlencode( $node->getAttribute( 'name' ) ) . '=' . rawurlencode( $value );
+    }
+    parse_str( implode( '&', $pairs ), $form );
+    return $form;
+}
+
+/**
  * Submit the Review form: fire save_post_review with a slashed $_POST.
+ *
+ * The form is the one the editor screen shows now, with the Studio fields
+ * changed to $fields. To post an older form, pass its hidden copies and
+ * their end marker in $extra.
  *
  * @param array<string,mixed> $fields Studio fields, unslashed, by name.
  * @param array<string,mixed> $extra  Other request fields. "nonce" => false omits the nonce.
  */
 function lunara_studio_submit( $fields, $extra = array(), $post_id = 99 ) {
+    $shown = lunara_studio_browser_form( $post_id );
+    unset( $shown[ Lunara_Debrief_Studio::FIELD_NAME ] );
+    $extra = array_merge( $shown, $extra );
     $_POST = array( 'post_ID' => (string) $post_id );
     if ( ! array_key_exists( 'nonce', $extra ) ) {
         $_POST[ Lunara_Debrief_Studio::NONCE_NAME ] = wp_create_nonce( Lunara_Debrief_Studio::NONCE_ACTION );
@@ -604,20 +663,7 @@ $GLOBALS['lunara_studio_test']['meta'][99] = array(
     'career_context_note'   => 'Career reason.',
 );
 $browser_form = static function () {
-    $form_xpath = lunara_studio_xpath( lunara_studio_render( 99 ) );
-    $form       = array();
-    foreach ( array_keys( Lunara_Debrief_Contract::storage_fields() ) as $name ) {
-        $input = 'lunara_debrief_studio[' . $name . ']';
-        $area  = $form_xpath->query( '//textarea[@name="' . $input . '"]' );
-        if ( $area->length ) {
-            $form[ $name ] = str_replace( "\n", "\r\n", str_replace( "\r\n", "\n", $area->item( 0 )->textContent ) );
-            continue;
-        }
-        $picked        = $form_xpath->query( '//select[@name="' . $input . '"]/option[@selected]' );
-        $first         = $form_xpath->query( '//select[@name="' . $input . '"]/option' );
-        $form[ $name ] = $picked->length ? $picked->item( 0 )->getAttribute( 'value' ) : $first->item( 0 )->getAttribute( 'value' );
-    }
-    return $form;
+    return lunara_studio_browser_form( 99 )[ Lunara_Debrief_Studio::FIELD_NAME ];
 };
 $untouched_form = $browser_form();
 lunara_studio_assert_same( "Runs < 90 minutes, a 50%deal.\r\nSecond line. ", $untouched_form['debrief_editor_note'], 'The fixture reads a text area the way a browser posts it.' );
@@ -688,6 +734,70 @@ lunara_studio_submit( $gone_form );
 lunara_studio_assert_same( '13', get_post_meta( 99, 'career_context_movie' ), 'Choosing another film replaces the dangling link.' );
 lunara_studio_assert_same( 'published', get_post_meta( 99, 'debrief_status' ), 'The repaired Debrief stays Published.' );
 lunara_studio_assert_same( false, get_transient( 'lunara_debrief_held_99_7' ), 'The repaired Debrief clears the warning.' );
+
+// The box prints a hidden copy of every control, and the Custom Fields box
+// of WordPress is taken off the Review screen.
+$copy_form = lunara_studio_browser_form( 99 );
+lunara_studio_assert_same( $copy_form[ Lunara_Debrief_Studio::FIELD_NAME ], $copy_form[ Lunara_Debrief_Studio::COPY_NAME ], 'Every Studio control has a hidden copy that posts the same value.' );
+lunara_studio_meta_box();
+lunara_studio_assert_same( array( Lunara_Debrief_Studio::META_BOX_ID ), array_keys( $GLOBALS['lunara_studio_test']['meta_boxes'] ), 'The Review screen keeps the Studio box and loses the Custom Fields box.' );
+
+// A Published Debrief with a companion film that is no longer public, and
+// notes a browser does not post back byte for byte: two leading line
+// breaks, a stored entity, markup and a trailing space. An untouched save
+// still writes nothing and keeps the status.
+$GLOBALS['lunara_studio_test']['posts'][12]['post_status'] = 'draft';
+$GLOBALS['lunara_studio_test']['meta'][99] = array(
+    '_lunara_imdb_title_id' => 'tt0000010',
+    '_lunara_year'          => '2024',
+    'debrief_status'        => 'published',
+    'theme_echo_movie'      => '11',
+    'theme_echo_note'       => "\n\nStarts after a blank line.",
+    'counter_program_movie' => '12',
+    'counter_program_note'  => "Raimi's <em>Darkman</em> is the blueprint: grief &amp; rage at 100%. ",
+    'career_context_movie'  => '13',
+    'career_context_note'   => "\r\n\r\nCareer reason.\n",
+);
+$odd_form = lunara_studio_browser_form( 99 );
+lunara_studio_assert_same( "\r\nStarts after a blank line.", $odd_form[ Lunara_Debrief_Studio::FIELD_NAME ]['theme_echo_note'], 'A browser posts one leading line break fewer.' );
+$stored_before = serialize( $GLOBALS['lunara_studio_test']['meta'] );
+lunara_studio_submit( $odd_form[ Lunara_Debrief_Studio::FIELD_NAME ] );
+lunara_studio_assert_same( $stored_before, serialize( $GLOBALS['lunara_studio_test']['meta'] ), 'An untouched save keeps notes with leading line breaks, an entity and markup, and keeps Published.' );
+lunara_studio_assert_same( false, get_transient( 'lunara_debrief_held_99_7' )['held'] ?? null, 'The editor is warned and the status is not held.' );
+
+// A form that was loaded before another writer changed the Review. Review
+// Intake, an agent or a second tab fills the Studio. The editor then
+// updates the older form without touching the Studio. Nothing goes back,
+// and the status is not held.
+$GLOBALS['lunara_studio_test']['posts'][12]['post_status'] = 'publish';
+$GLOBALS['lunara_studio_test']['meta'][99] = array( '_lunara_imdb_title_id' => 'tt0000010', '_lunara_year' => '2024' );
+$stale_form   = lunara_studio_browser_form( 99 );
+$stale_copies = array(
+    Lunara_Debrief_Studio::COPY_NAME          => $stale_form[ Lunara_Debrief_Studio::COPY_NAME ],
+    Lunara_Debrief_Studio::COPY_NAME . '_end' => $stale_form[ Lunara_Debrief_Studio::COPY_NAME . '_end' ],
+);
+foreach ( array( 'debrief_status' => 'published', 'theme_echo_movie' => 11, 'theme_echo_note' => 'Filled after the form was loaded.', 'counter_program_movie' => 12, 'counter_program_note' => 'Counter.', 'career_context_movie' => 13, 'career_context_note' => 'Career.' ) as $filled_name => $filled_value ) {
+    lunara_studio_assert_true( Lunara_Debrief_Contract::write_field( 99, $filled_name, $filled_value ), 'Another writer fills the Studio: ' . $filled_name );
+}
+$stored_before = serialize( $GLOBALS['lunara_studio_test']['meta'] );
+lunara_studio_submit( $stale_form[ Lunara_Debrief_Studio::FIELD_NAME ], $stale_copies );
+lunara_studio_assert_same( $stored_before, serialize( $GLOBALS['lunara_studio_test']['meta'] ), 'An untouched older form must not blank the films, the notes or the status another writer stored.' );
+lunara_studio_assert_same( false, get_transient( 'lunara_debrief_held_99_7' ), 'An untouched older form over a valid Debrief leaves no notice.' );
+
+// One real edit in the older form writes that one field.
+$stale_edit                         = $stale_form[ Lunara_Debrief_Studio::FIELD_NAME ];
+$stale_edit['debrief_editor_note'] = 'Typed in the older form.';
+lunara_studio_submit( $stale_edit, $stale_copies );
+lunara_studio_assert_same( 'Typed in the older form.', get_post_meta( 99, 'debrief_editor_note' ), 'An edit made in the older form is saved.' );
+lunara_studio_assert_same( 'Filled after the form was loaded.', get_post_meta( 99, 'theme_echo_note' ), 'A note the editor did not touch keeps the newer text.' );
+lunara_studio_assert_same( '11', get_post_meta( 99, 'theme_echo_movie' ), 'A film the editor did not touch keeps the newer link.' );
+lunara_studio_assert_same( 'published', get_post_meta( 99, 'debrief_status' ), 'The newer status stays, because the Debrief is still valid.' );
+
+// A form that is not complete saves nothing. The copies and their end
+// marker are the last thing the box prints.
+$stored_before = serialize( $GLOBALS['lunara_studio_test']['meta'] );
+lunara_studio_submit( lunara_studio_fields( 'incomplete' ), array( Lunara_Debrief_Studio::COPY_NAME . '_end' => '' ) );
+lunara_studio_assert_same( $stored_before, serialize( $GLOBALS['lunara_studio_test']['meta'] ), 'A Studio form without its end marker must change nothing.' );
 
 // The form belongs to one Review. When code saves another Review in the
 // same request, that Review must not take the form's values.

@@ -122,17 +122,6 @@ final class Lunara_Review_Metadata {
     }
 
     /**
-     * Whether a posted form value is empty and the field already reads as empty.
-     *
-     * Such a field was not edited. Writing it would record a deliberate clear,
-     * and an importer never fills a field that was cleared on purpose.
-     * Emptying a field that holds a value is still a clear.
-     */
-    public static function is_unedited_empty( $post_id, $key, $posted ) {
-        return is_scalar( $posted ) && '' === trim( (string) $posted ) && '' === trim( self::read( $post_id, $key ) );
-    }
-
-    /**
      * Whether the row read back after a write holds the value that was written.
      *
      * Another sanitizer can be registered for the same key. The theme stores a

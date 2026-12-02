@@ -521,6 +521,11 @@ final class Lunara_Review_Image_Studio {
 		if ( ! $post || 'review' !== $post->post_type || ! current_user_can( 'edit_post', $post_id ) ) {
 			return;
 		}
+		// The form belongs to one Review. A save of any other Review in the
+		// same request, for example one made by code, must not take its values.
+		if ( ! isset( $_POST['post_ID'] ) || ! is_scalar( $_POST['post_ID'] ) || absint( wp_unslash( $_POST['post_ID'] ) ) !== absint( $post_id ) ) {
+			return;
+		}
 
 		$modes  = isset( $_POST['lunara_review_image_mode'] ) && is_array( $_POST['lunara_review_image_mode'] ) ? wp_unslash( $_POST['lunara_review_image_mode'] ) : array();
 		$ids    = isset( $_POST['lunara_review_image_id'] ) && is_array( $_POST['lunara_review_image_id'] ) ? wp_unslash( $_POST['lunara_review_image_id'] ) : array();

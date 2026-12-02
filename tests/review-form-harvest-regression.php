@@ -112,8 +112,10 @@ function esc_html__( $text ) { return htmlspecialchars( $text, ENT_QUOTES, 'UTF-
 function esc_attr__( $text ) { return htmlspecialchars( $text, ENT_QUOTES, 'UTF-8' ); }
 function esc_html_e( $text ) { echo htmlspecialchars( $text, ENT_QUOTES, 'UTF-8' ); }
 function esc_attr_e( $text ) { echo htmlspecialchars( $text, ENT_QUOTES, 'UTF-8' ); }
-function esc_html( $text ) { return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8' ); }
-function esc_attr( $text ) { return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8' ); }
+// Like WordPress: esc_html() and esc_attr() leave an entity that is already
+// in the text as it is. esc_textarea() encodes it again.
+function esc_html( $text ) { return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8', false ); }
+function esc_attr( $text ) { return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8', false ); }
 function esc_textarea( $text ) { return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8' ); }
 function esc_url( $url ) { return htmlspecialchars( (string) $url, ENT_QUOTES, 'UTF-8' ); }
 function esc_url_raw( $url ) { return preg_match( '#^https?://#i', (string) $url ) ? (string) $url : ''; }
@@ -154,6 +156,9 @@ function get_current_screen() { return (object) array( 'post_type' => 'review', 
 function add_meta_box( $id, $title, $callback, $screen = null, $context = 'advanced', $priority = 'default' ) {
 	$GLOBALS['lunara_save_test']['meta_boxes'][ $id ] = compact( 'title', 'callback', 'screen', 'context', 'priority' );
 }
+function remove_meta_box( $id, $screen, $context ) {
+	unset( $screen, $context, $GLOBALS['lunara_save_test']['meta_boxes'][ $id ] );
+}
 function register_post_meta( $post_type, $key, $args ) { $GLOBALS['lunara_save_test']['registered'][ $post_type ][ $key ] = $args; return true; }
 function set_transient( $key, $value ) { $GLOBALS['lunara_save_test']['transients'][ $key ] = $value; return true; }
 function get_transient( $key ) { return $GLOBALS['lunara_save_test']['transients'][ $key ] ?? false; }
@@ -191,6 +196,10 @@ function update_post_meta( $post_id, $key, $value ) {
 	$args      = $GLOBALS['lunara_save_test']['registered'][ $post_type ][ $key ] ?? array();
 	if ( isset( $args['sanitize_callback'] ) ) {
 		$value = call_user_func( $args['sanitize_callback'], $value, $key, 'post', $post_type );
+	}
+	// The database returns a stored number as text.
+	if ( is_int( $value ) || is_float( $value ) ) {
+		$value = (string) $value;
 	}
 	$GLOBALS['lunara_save_test']['meta'][ $post_id ][ $key ] = $value;
 	return true;
@@ -272,8 +281,11 @@ function lunara_save_form( $post_id ) {
 	$post                                      = get_post( $post_id );
 	$GLOBALS['lunara_save_test']['meta_boxes'] = array();
 	$_GET                                      = array( 'post' => (string) $post_id );
+	// WordPress adds its own Custom Fields box before these hooks.
+	add_meta_box( 'postcustom', 'Custom Fields', 'post_custom_meta_box', 'review', 'normal', 'core' );
 	do_action( 'add_meta_boxes', 'review', $post );
 	do_action( 'add_meta_boxes_review', $post );
+	lunara_save_true( ! isset( $GLOBALS['lunara_save_test']['meta_boxes']['postcustom'] ), 'The Custom Fields box is taken off the Review editor.' );
 
 	ob_start();
 	foreach ( array( 'lunara_debrief_meta', 'lunara_review_details_meta', 'lunara_debrief_studio' ) as $box_id ) {
@@ -300,7 +312,10 @@ function lunara_save_form( $post_id ) {
 			$option  = $picked->length ? $picked->item( 0 ) : ( $options->length ? $options->item( 0 ) : null );
 			$value   = $option ? $option->getAttribute( 'value' ) : '';
 		} elseif ( 'textarea' === $node->nodeName ) {
-			$value = str_replace( "\n", "\r\n", str_replace( "\r\n", "\n", $node->textContent ) );
+			// A browser drops one line break right after the opening tag
+			// and sends every other line break as CRLF.
+			$value = str_replace( array( "\r\n", "\r" ), "\n", $node->textContent );
+			$value = str_replace( "\n", "\r\n", 0 === strpos( $value, "\n" ) ? substr( $value, 1 ) : $value );
 		} else {
 			$type = strtolower( $node->getAttribute( 'type' ) );
 			if ( in_array( $type, array( 'checkbox', 'radio' ), true ) && ! $node->hasAttribute( 'checked' ) ) {
@@ -368,12 +383,14 @@ foreach ( $GLOBALS['lunara_save_test']['hooks']['save_post_review'] ?? array() a
 lunara_save_true( isset( $priorities['Lunara_Debrief_Studio::save'], $priorities['Lunara_Core::save_debrief_meta'], $priorities['Lunara_Review_Draft_Import_Admin::harvest_embedded_debrief_on_save'] ), 'The Studio save, the Review Controls save and the harvest must be hooked on save_post_review.' );
 lunara_save_true( $priorities['Lunara_Review_Draft_Import_Admin::harvest_embedded_debrief_on_save'] > $priorities['Lunara_Debrief_Studio::save'], 'The harvest runs after the Studio form handler.' );
 
-// 1. Reference: a save made by code, with no form in the request.
+// 1. A save made by code, Quick Edit or Bulk Edit carries no editor form.
+// The body of the Review and its fields are left alone.
 lunara_save_new_review( 80 );
 lunara_save_editor_save( 80, array(), $debrief );
-lunara_save_same( $expected, $harvested( 80 ), 'A save with no form harvests the films, the reasons, the score and where to watch.' );
-lunara_save_true( false === stripos( get_post( 80 )->post_content, 'LUNARA DEBRIEF' ), 'The inline Debrief is removed from the Review body.' );
-lunara_save_same( array( 80, 80 ), $GLOBALS['lunara_save_test']['saves'], 'Removing the inline Debrief is a second, nested save of the same Review.' );
+lunara_save_editor_save( 80, array( 'post_ID' => '80', '_inline_edit' => 'nonce:inlineeditnonce' ), $debrief );
+lunara_save_same( array(), $GLOBALS['lunara_save_test']['meta'][80], 'A save with no editor form fills no field from an inline Debrief.' );
+lunara_save_true( false !== stripos( get_post( 80 )->post_content, 'LUNARA DEBRIEF' ), 'A save with no editor form leaves the Review body as it is.' );
+lunara_save_same( array( 80 ), $GLOBALS['lunara_save_test']['saves'], 'A save with no editor form is one save.' );
 
 // 2. The same content saved from the editor form. The form holds an empty
 // score, an empty where-to-watch, no films and no reasons, because the
@@ -480,5 +497,146 @@ lunara_save_editor_save( 85, $form, '<p>No module here.</p>' );
 lunara_save_same( array( 85 ), $GLOBALS['lunara_save_test']['saves'], 'A Review with no inline Debrief is saved once.' );
 lunara_save_same( 'Christopher Nolan', (string) get_post_meta( 85, '_lunara_director' ), 'The Review Details box still saves.' );
 lunara_save_true( ! Lunara_Review_Draft_Import_Admin::is_harvesting(), 'The harvest flag is off outside the nested save.' );
+
+// 8. Paste, Preview, Publish. For a draft, Preview saves the real post, so
+// the harvest fills the fields and takes the Debrief out of the body. The
+// editor tab is not reloaded: its form still holds the pasted text and the
+// empty inputs it was loaded with. Publish posts that older form. Nothing
+// the harvest filled may be emptied or recorded as cleared on purpose.
+$filled_by_harvest = static function ( $post_id ) {
+	$stored = array();
+	foreach ( array( '_lunara_score', '_lunara_year', '_lunara_imdb_title_id', '_lunara_where', '_lunara_director', '_lunara_runtime', '_lunara_studio', 'theme_echo_movie', 'theme_echo_note', 'career_context_movie', 'debrief_status' ) as $key ) {
+		$stored[ $key ] = (string) get_post_meta( $post_id, $key );
+	}
+	return $stored;
+};
+lunara_save_new_review( 87 );
+$older_form = lunara_save_form( 87 );
+lunara_save_editor_save( 87, $older_form, $document );
+$after_preview = $filled_by_harvest( 87 );
+lunara_save_same( array( '4.0', '2014', 'tt2582802', 'Damien Chazelle', '101' ), array( $after_preview['_lunara_score'], $after_preview['_lunara_year'], $after_preview['_lunara_imdb_title_id'], $after_preview['_lunara_director'], $after_preview['theme_echo_movie'] ), 'The Preview save harvests the pasted document.' );
+lunara_save_editor_save( 87, $older_form, $document );
+lunara_save_same( $after_preview, $filled_by_harvest( 87 ), 'Publishing from the form that was loaded before the Preview keeps every harvested field.' );
+lunara_save_true( false === stripos( get_post( 87 )->post_content, 'LUNARA DEBRIEF' ), 'The Debrief pasted again by the older form is taken out of the body again.' );
+
+// The same older form with one real edit saves that edit and nothing else.
+$older_form['lunara_where'] = 'Typed before publishing';
+lunara_save_editor_save( 87, $older_form, $document );
+$after_preview['_lunara_where'] = 'Typed before publishing';
+lunara_save_same( $after_preview, $filled_by_harvest( 87 ), 'An input the editor changed in the older form is saved, and only that one.' );
+
+// 9. The theme registers its own sanitizer for the score and stores it as a
+// number, so "4.0" reads back as "4". The harvest still finishes on the
+// first save.
+register_post_meta(
+	'review',
+	'_lunara_score',
+	array(
+		'sanitize_callback' => static function ( $value ) {
+			$value = is_string( $value ) ? trim( $value ) : $value;
+			return '' === $value || null === $value ? '' : max( 0.0, min( 5.0, (float) $value ) );
+		},
+	)
+);
+lunara_save_new_review( 88 );
+lunara_save_editor_save( 88, lunara_save_form( 88 ), $document );
+lunara_save_same( '4', (string) get_post_meta( 88, '_lunara_score' ), 'A 4.0/5 score is stored as the number the theme keeps.' );
+lunara_save_true( false === stripos( get_post( 88 )->post_content, 'LUNARA DEBRIEF' ), 'With the score stored as a number, the inline Debrief still leaves the body on the first save.' );
+lunara_save_same( 'Rent/buy (Apple TV, Prime Video, Vudu)', (string) get_post_meta( 88, '_lunara_where' ), 'Where to Watch is filled on that same save.' );
+lunara_save_same( 'complete', get_post_meta( 88, Lunara_Review_Draft_Import_Admin::SOURCE_META )['status'] ?? '', 'The harvest records that it finished on that same save.' );
+unset( $GLOBALS['lunara_save_test']['registered']['review']['_lunara_score'] );
+
+// 10. A stored year the list does not offer. The box shows it as an extra
+// option, and an untouched save keeps it and its archive value.
+lunara_save_new_review( 89, '<p>An early film.</p>' );
+foreach ( array( '1916', '2019 ', '02024' ) as $odd_year ) {
+	$GLOBALS['lunara_save_test']['meta'][89] = array( '_lunara_year' => $odd_year );
+	$form                                    = lunara_save_form( 89 );
+	lunara_save_same( $odd_year, $form['lunara_year'], 'The stored year is the selected option: "' . $odd_year . '"' );
+	lunara_save_editor_save( 89, $form, '<p>An early film.</p>' );
+	lunara_save_same( array( '_lunara_year' => $odd_year ), $GLOBALS['lunara_save_test']['meta'][89], 'An untouched save keeps the stored year and records no clear: "' . $odd_year . '"' );
+}
+
+// 11. The form belongs to one Review. Review 91 is saved by code while the
+// form of Review 90 is in the request. It takes nothing from that form.
+lunara_save_new_review( 90 );
+lunara_save_new_review( 91 );
+$GLOBALS['lunara_save_test']['meta'][91] = array(
+	'_lunara_score'                        => '5',
+	'_lunara_year'                         => '2020',
+	'_lunara_imdb_title_id'                => 'tt0000002',
+	'_lunara_where'                        => 'B-where',
+	'_lunara_director'                     => 'B director',
+	'theme_echo_note'                      => 'Note of 91.',
+	'_lunara_review_hero_banner_caption'   => 'Caption of 91',
+	'_lunara_review_image_mode_hero_banner' => 'auto',
+);
+$other_before = $GLOBALS['lunara_save_test']['meta'][91];
+$nested_done  = false;
+add_action(
+	'save_post_review',
+	static function ( $post_id ) use ( &$nested_done ) {
+		if ( 90 === (int) $post_id && ! $nested_done ) {
+			$nested_done = true;
+			wp_update_post( array( 'ID' => 91, 'post_excerpt' => 'Changed by code.' ) );
+		}
+	},
+	5
+);
+$form                                              = lunara_save_form( 90 );
+$form['lunara_score']                              = '3';
+$form['lunara_year']                               = '2001';
+$form['lunara_imdb_title_id']                      = 'tt0000001';
+$form['lunara_where']                              = 'A-where';
+$form['lunara_director']                           = 'A director';
+$form['lunara_debrief_studio']['theme_echo_note']  = 'Note of 90.';
+$form['lunara_review_image_studio_nonce']          = 'nonce:lunara_review_image_studio_save';
+$form['lunara_review_image_mode']                  = array( 'hero_banner' => 'off' );
+$form['lunara_review_image_caption']               = array( 'hero_banner' => 'Caption of 90' );
+lunara_save_editor_save( 90, $form, '<p>Draft.</p>' );
+lunara_save_true( $nested_done, 'The other Review was saved by code during the request.' );
+lunara_save_same( array( '3', 'A director', 'Note of 90.', 'Caption of 90' ), array( (string) get_post_meta( 90, '_lunara_score' ), (string) get_post_meta( 90, '_lunara_director' ), (string) get_post_meta( 90, 'theme_echo_note' ), (string) get_post_meta( 90, '_lunara_review_hero_banner_caption' ) ), 'The Review the form belongs to is saved from it.' );
+lunara_save_same( $other_before, array_intersect_key( $GLOBALS['lunara_save_test']['meta'][91], $other_before ), 'The other Review keeps its score, year, IMDb ID, where to watch, director, note, caption and image mode.' );
+
+// 12. A save hook throws inside the nested save and the caller catches it,
+// as a command-line loop would. The harvest flag must be off afterwards,
+// or every later Review save in the process would be skipped.
+lunara_save_new_review( 92 );
+$throw_once = true;
+add_action(
+	'save_post_review',
+	static function ( $post_id ) use ( &$throw_once ) {
+		if ( 92 === (int) $post_id && $throw_once && Lunara_Review_Draft_Import_Admin::is_harvesting() ) {
+			$throw_once = false;
+			throw new RuntimeException( 'Another plugin failed inside the nested save.' );
+		}
+	},
+	1
+);
+$caught = false;
+try {
+	lunara_save_editor_save( 92, lunara_save_form( 92 ), $debrief );
+} catch ( RuntimeException $error ) {
+	$caught = true;
+}
+$_POST    = array();
+$_REQUEST = array();
+lunara_save_true( $caught, 'The hook threw inside the nested save.' );
+lunara_save_true( ! Lunara_Review_Draft_Import_Admin::is_harvesting(), 'The harvest flag is off after a nested save that threw.' );
+lunara_save_new_review( 93 );
+$form                 = lunara_save_form( 93 );
+$form['lunara_score'] = '2.5';
+lunara_save_editor_save( 93, $form, $debrief );
+lunara_save_same( '2.5', (string) get_post_meta( 93, '_lunara_score' ), 'A later Review save in the same process is handled as usual.' );
+lunara_save_same( '101', (string) get_post_meta( 93, 'theme_echo_movie' ), 'A later pasted Debrief is harvested as usual.' );
+
+// 13. A background autosave of a draft saves the real post. It harvests
+// nothing and leaves the body alone. Checked last: the constant stays.
+lunara_save_new_review( 94 );
+$form = lunara_save_form( 94 );
+define( 'DOING_AUTOSAVE', true );
+lunara_save_editor_save( 94, $form, $debrief );
+lunara_save_same( array(), $GLOBALS['lunara_save_test']['meta'][94], 'An autosave fills no field.' );
+lunara_save_true( false !== stripos( get_post( 94 )->post_content, 'LUNARA DEBRIEF' ), 'An autosave leaves the pasted Debrief in the body.' );
 
 echo 'Review form and harvest regression checks passed (' . $GLOBALS['lunara_save_test']['checks'] . " checks).\n";

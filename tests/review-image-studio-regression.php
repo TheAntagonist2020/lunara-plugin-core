@@ -101,9 +101,13 @@ function delete_post_meta( $post_id, $key ) {
 	return true;
 }
 
-/** Submit the Image Studio box of one Review through its save handler. */
+/**
+ * Submit the Image Studio box of one Review through its save handler.
+ *
+ * The form carries the ID of the Review it belongs to, as the editor form does.
+ */
 function lunara_image_studio_submit( $review_id, $fields, $with_nonce = true ) {
-	$_POST = $fields;
+	$_POST = array_merge( array( 'post_ID' => (string) $review_id ), $fields );
 	if ( $with_nonce ) {
 		$_POST['lunara_review_image_studio_nonce'] = 'nonce:lunara_review_image_studio_save';
 	}
@@ -321,6 +325,19 @@ $GLOBALS['lunara_image_studio_test']['denied'] = true;
 lunara_image_studio_submit( 14, array( 'lunara_review_image_mode' => array( 'hero_banner' => 'off' ) ) );
 lunara_image_studio_assert_same( 'custom', get_post_meta( 14, '_lunara_review_image_mode_hero_banner' ), 'A user who cannot edit the Review must change nothing.' );
 $GLOBALS['lunara_image_studio_test']['denied'] = false;
+
+// The form belongs to one Review. When code saves another Review in the
+// same request, that Review must not take the form's modes and captions.
+$other_before = serialize( $GLOBALS['lunara_image_studio_test']['meta'][12] ?? array() );
+$_POST        = array(
+	'post_ID'                          => '14',
+	'lunara_review_image_studio_nonce' => 'nonce:lunara_review_image_studio_save',
+	'lunara_review_image_mode'         => array( 'hero_banner' => 'off' ),
+	'lunara_review_image_caption'      => array( 'hero_banner' => 'Caption of Review 14' ),
+);
+Lunara_Review_Image_Studio::save( 12, (object) array( 'ID' => 12, 'post_type' => 'review' ), true );
+$_POST = array();
+lunara_image_studio_assert_same( $other_before, serialize( $GLOBALS['lunara_image_studio_test']['meta'][12] ?? array() ), 'A save of another Review in the same request must not take this Image Studio form.' );
 
 Lunara_Review_Image_Studio::register_meta();
 lunara_image_studio_assert_same( 10, count( $GLOBALS['lunara_image_studio_test']['registered_meta']['review'] ), 'Five slots must expose both mode and attachment ID through registered Review meta.' );

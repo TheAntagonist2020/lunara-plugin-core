@@ -34,7 +34,20 @@ function wp_attachment_is_image( $id ) { return 101 === (int) $id; }
 function current_user_can( $cap, $post_id ) { return $GLOBALS['storage_can_edit']; }
 function wp_verify_nonce( $nonce, $action ) { return 'valid:' . $action === $nonce; }
 function storage_assert( $ok, $message ) { ++$GLOBALS['storage_checks']; if ( ! $ok ) { throw new RuntimeException( $message ); } }
+function esc_attr( $text ) { return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8', false ); }
 require dirname( __DIR__ ) . '/includes/class-lunara-review-metadata.php';
+require dirname( __DIR__ ) . '/includes/class-lunara-form-copy.php';
+
+/**
+ * The Review Controls form with its hidden copies, as the editor posts it.
+ *
+ * @param array<string,string> $shown  What the four inputs showed when the page loaded.
+ * @param array<string,string> $edited Inputs the editor changed.
+ */
+function storage_review_form( $shown, $edited = array() ) {
+    $shown = array_merge( array( 'lunara_score' => '', 'lunara_year' => '', 'lunara_imdb_title_id' => '', 'lunara_where' => '' ), $shown );
+    return wp_slash( array_merge( array( 'post_ID' => 7, 'lunara_debrief_nonce' => 'valid:lunara_debrief_nonce', Lunara_Form_Copy::REVIEW_CONTROLS => $shown, Lunara_Form_Copy::REVIEW_CONTROLS . '_end' => '1' ), $shown, $edited ) );
+}
 
 $fields = Lunara_Review_Metadata::fields();
 storage_assert( 15 === count( $fields ), 'Exactly the fifteen confirmed scalar keys are mapped.' );
@@ -117,10 +130,47 @@ foreach ( $tokens as $i => $token ) {
         elseif ( ! is_array( $tokens[$k] ) && '}' === $part && 0 === --$depth && $opened ) { eval( $code ); break 2; }
     }
 }
-$_POST = array( 'post_ID' => 7, 'lunara_debrief_nonce' => 'valid:lunara_debrief_nonce', 'lunara_year' => '' );
+// The box showed the stored year and the editor emptied it.
+$_POST = storage_review_form( array( 'lunara_year' => Lunara_Review_Metadata::read( 7, '_lunara_year' ) ), array( 'lunara_year' => '' ) );
+storage_assert( '' !== $_POST[ Lunara_Form_Copy::REVIEW_CONTROLS ]['lunara_year'], 'The box showed a year before the editor emptied it.' );
+$before_clear = $storage;
 storage_native_save( 7 );
 $_POST = array();
 storage_assert( '' === $storage[7]['_lunara_year'] && 'field_lunara_year' === $storage[7]['__lunara_year'], 'The real native clear records a separate marker row.' );
+unset( $before_clear[7]['_lunara_year'], $before_clear[7]['__lunara_year'] );
+$after_clear = $storage;
+unset( $after_clear[7]['_lunara_year'], $after_clear[7]['__lunara_year'] );
+storage_assert( $before_clear === $after_clear, 'Clearing the year writes the year and nothing else: the untouched inputs are not written.' );
+
+// An input that comes back as its hidden copy did was not edited. Nothing is
+// written and no clear is recorded, also when the form is older than the
+// stored value: Review Intake filled the fields after the page was loaded.
+$storage[11] = array();
+$_POST = storage_review_form( array() );
+$_POST['post_ID'] = 11;
+storage_native_save( 11 );
+storage_assert( array() === $storage[11], 'Empty inputs over empty fields write nothing, so no field is recorded as cleared on purpose.' );
+foreach ( array( '_lunara_score' => '4.5', '_lunara_year' => '2014', '_lunara_imdb_title_id' => 'tt2582802', '_lunara_where' => 'Rent/buy (Apple TV)' ) as $filled_key => $filled_value ) {
+    storage_assert( Lunara_Review_Metadata::is_empty( 11, $filled_key ) && Lunara_Review_Metadata::write( 11, $filled_key, $filled_value ), 'An importer may still fill the field: ' . $filled_key );
+}
+$filled = $storage[11];
+storage_native_save( 11 );
+storage_assert( $filled === $storage[11], 'The same older form posted again does not clear what an importer filled after the page was loaded.' );
+$_POST['lunara_where'] = 'Typed in the older form';
+storage_native_save( 11 );
+$filled['_lunara_where'] = 'Typed in the older form';
+storage_assert( $filled === $storage[11], 'An input the editor did change in the older form is saved, and only that one.' );
+// A form without the copies is not complete. Its four fields are left alone.
+unset( $_POST[ Lunara_Form_Copy::REVIEW_CONTROLS . '_end' ] );
+$_POST['lunara_score'] = '1';
+storage_native_save( 11 );
+storage_assert( $filled === $storage[11], 'A form that arrives without the hidden copies changes none of the four fields.' );
+// Another Review saved by code during the request does not take the form.
+$_POST = storage_review_form( array(), array( 'lunara_score' => '3', 'lunara_year' => '2001' ) );
+storage_native_save( 11 );
+$_POST = array();
+storage_assert( $filled === $storage[11], 'A Review that is not the one in the form takes nothing from it.' );
+unset( $storage[11] );
 storage_assert( '' === Lunara_Review_Metadata::read( 7, '_lunara_year' ), 'An explicit clear is not refilled from the old unprefixed value.' );
 storage_assert( ! Lunara_Review_Metadata::is_empty( 7, '_lunara_year' ), 'A later unrelated importer sees the native clear as intentional rather than a vacancy.' );
 $storage[8] = array( '_lunara_year' => 'field_lunara_year', 'lunara_year' => '' );
@@ -131,12 +181,13 @@ $storage[7]['_lunara_review_hero_banner_caption'] = 'A field_lunara_year label i
 storage_assert( 'A field_lunara_year label in the scene.' === Lunara_Review_Metadata::read( 7, '_lunara_review_hero_banner_caption' ), 'Ordinary field-like caption prose is unchanged.' );
 $caption_text = "Jessie's café — C:\\films\\stills";
 storage_assert( true === Lunara_Review_Metadata::write( 7, '_lunara_review_hero_banner_caption', $caption_text ) && $caption_text === $storage[7]['_lunara_review_hero_banner_caption'], 'Unicode, quotes and literal backslashes cross the WordPress slashing boundary once.' );
-$_POST = array( 'post_ID' => 7, 'lunara_debrief_nonce' => 'valid:lunara_debrief_nonce', 'lunara_where' => wp_slash( "Jessie's cinema \\ late show" ) );
+$_POST = storage_review_form( array( 'lunara_where' => Lunara_Review_Metadata::read( 7, '_lunara_where' ) ), array( 'lunara_where' => "Jessie's cinema \\ late show" ) );
 storage_native_save( 7 );
 $_POST = array();
 storage_assert( "Jessie's cinema \\ late show" === $storage[7]['_lunara_where'], 'A submitted form value is unslashed once by the real native save.' );
 $before = $storage;
-$_POST = array( 'post_ID' => 7, 'lunara_year' => '1999', 'lunara_where' => 'No nonce' );
+$_POST = storage_review_form( array(), array( 'lunara_year' => '1999', 'lunara_where' => 'No nonce' ) );
+unset( $_POST['lunara_debrief_nonce'] );
 storage_native_save( 7 );
 $_POST = array();
 storage_assert( $before === $storage, 'The real native save changes nothing when its nonce is absent.' );

@@ -27,6 +27,8 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+require_once __DIR__ . '/class-lunara-form-copy.php';
+
 final class Lunara_Essays {
 
     const META_KEY     = 'essay_modules';
@@ -36,7 +38,8 @@ final class Lunara_Essays {
     const NONCE_ACTION = 'lunara_essay_modules_save';
     const NONCE_NAME   = 'lunara_essay_modules_nonce';
     const FIELD_NAME   = 'lunara_essay_modules';
-    const PRESENT_NAME = 'lunara_essay_modules_present';
+    const COPY_NAME    = 'lunara_essay_modules_copy';
+    const PRINTED_NAME = 'lunara_essay_modules_printed';
 
     /**
      * Register the editor box. The reader needs no hook.
@@ -178,9 +181,9 @@ final class Lunara_Essays {
      * A module with an unknown layout is dropped. So is a module with no
      * content at all. The list is cut at twenty.
      *
-     * A value that is already stored on the post, in a module of the same
-     * layout, is kept exactly as it is stored. Only a new or changed value
-     * is cleaned. So editing one module never rewrites the others, and an
+     * A value that is already stored on the post, byte for byte, in a module
+     * of the same layout, is kept as it is. Only a new or changed value is
+     * cleaned. So editing one module never rewrites the others, and an
      * older value that today's rules would refuse is not erased.
      *
      * @param mixed                           $modules     Rows with "layout" plus sub-field values.
@@ -209,9 +212,8 @@ final class Lunara_Essays {
             $content = '';
             foreach ( $layouts[ $layout ]['sub_fields'] as $sub => $definition ) {
                 $value       = isset( $module[ $sub ] ) && is_scalar( $module[ $sub ] ) ? (string) $module[ $sub ] : '';
-                $known       = self::comparable( $value, $definition['type'] );
-                $row[ $sub ] = isset( $kept[ $layout ][ $sub ][ $known ] )
-                    ? $kept[ $layout ][ $sub ][ $known ]
+                $row[ $sub ] = isset( $kept[ $layout ][ $sub ][ md5( $value ) ] )
+                    ? $value
                     : self::sanitize_cell( $value, $definition, $filter_html );
                 if ( 'select' !== $definition['type'] ) {
                     $content .= trim( $row[ $sub ] );
@@ -235,7 +237,7 @@ final class Lunara_Essays {
      * The stored values of an essay, by layout and sub-field.
      *
      * @param mixed $stored Modules as get_modules() returns them.
-     * @return array<string,array<string,array<string,string>>> Layout => sub-field => comparable text => stored text.
+     * @return array<string,array<string,array<string,bool>>> Layout => sub-field => md5 of the stored text => true.
      */
     private static function stored_values( $stored ) {
         $layouts = self::layouts();
@@ -246,10 +248,10 @@ final class Lunara_Essays {
             if ( ! isset( $layouts[ $layout ] ) ) {
                 continue;
             }
-            foreach ( $layouts[ $layout ]['sub_fields'] as $sub => $definition ) {
+            foreach ( array_keys( $layouts[ $layout ]['sub_fields'] ) as $sub ) {
                 $value = isset( $module[ $sub ] ) && is_scalar( $module[ $sub ] ) ? (string) $module[ $sub ] : '';
                 if ( '' !== trim( $value ) ) {
-                    $values[ $layout ][ $sub ][ self::comparable( $value, $definition['type'] ) ] = $value;
+                    $values[ $layout ][ $sub ][ md5( $value ) ] = true;
                 }
             }
         }
@@ -258,73 +260,64 @@ final class Lunara_Essays {
     }
 
     /**
-     * A value in the form a browser posts it back, for comparing.
+     * Put the stored text back into each value the editor did not edit.
      *
-     * A browser sends the line breaks of a text area as CRLF and drops one
-     * leading line break. It drops every line break from a one-line input.
-     * None of that is an edit.
-     *
-     * @param string $value Stored or posted text.
-     * @param string $type  Sub-field type.
-     * @return string
-     */
-    private static function comparable( $value, $type ) {
-        $value = str_replace( array( "\r\n", "\r" ), "\n", (string) $value );
-        if ( in_array( $type, array( 'html', 'textarea' ), true ) ) {
-            return 0 === strpos( $value, "\n" ) ? substr( $value, 1 ) : $value;
-        }
-
-        return str_replace( "\n", '', $value );
-    }
-
-    /**
-     * The text the box shows for one stored value.
-     *
-     * @param string              $value      Stored value.
-     * @param array<string,mixed> $definition Sub-field definition.
-     * @return string
-     */
-    private static function shown_cell( $value, $definition ) {
-        if ( 'select' === $definition['type'] ) {
-            return isset( $definition['choices'][ $value ] ) ? $value : (string) $definition['default'];
-        }
-        if ( 'image' === $definition['type'] ) {
-            $id = abs( (int) $value );
-            return $id > 0 ? (string) $id : '';
-        }
-
-        return self::comparable( $value, $definition['type'] );
-    }
-
-    /**
-     * Whether the posted modules are the stored modules, as the box showed
-     * them. Then nothing was edited and nothing is written.
+     * A value that came back as its hidden copy did was not edited. A
+     * browser does not post it back byte for byte, so the stored text it
+     * was printed from takes its place. The module keeps its posted key,
+     * which is its stored position, also after a move.
      *
      * @param array<int|string,mixed>         $submitted Unslashed posted modules.
-     * @param array<int,array<string,string>> $stored    Modules as get_modules() returns them.
-     * @return bool
+     * @param array<int|string,mixed>         $copies    Unslashed hidden copies.
+     * @param array<int,array<string,string>> $stored    Modules as get_modules() returns them, as the box printed them.
+     * @return array<int,mixed> Modules in posted order.
      */
-    private static function is_untouched( $submitted, $stored ) {
-        $submitted = array_values( $submitted );
-        if ( count( $submitted ) !== count( $stored ) ) {
-            return false;
+    private static function with_stored_values( $submitted, $copies, $stored ) {
+        $modules = array();
+
+        foreach ( $submitted as $key => $module ) {
+            $copy = isset( $copies[ $key ] ) && is_array( $copies[ $key ] ) ? $copies[ $key ] : array();
+            if ( is_array( $module ) && isset( $stored[ $key ], $module['layout'], $copy['layout'] ) && $module['layout'] === $copy['layout'] && $stored[ $key ]['layout'] === $module['layout'] ) {
+                foreach ( $module as $sub => $value ) {
+                    if ( 'layout' !== $sub && array_key_exists( $sub, $copy ) && $copy[ $sub ] === $value && isset( $stored[ $key ][ $sub ] ) ) {
+                        $module[ $sub ] = $stored[ $key ][ $sub ];
+                    }
+                }
+            }
+            $modules[] = $module;
         }
 
+        return $modules;
+    }
+
+    /**
+     * The posted modules that hold content, under their posted keys.
+     *
+     * The script can add a module. A module with nothing typed in it is not
+     * an edit.
+     *
+     * @param mixed $modules Unslashed posted modules, or their hidden copies.
+     * @return array<int|string,array<string,mixed>>
+     */
+    private static function filled_modules( $modules ) {
         $layouts = self::layouts();
-        foreach ( array_values( $stored ) as $index => $module ) {
-            $posted = $submitted[ $index ];
-            if ( ! is_array( $posted ) || ! isset( $posted['layout'] ) || ! is_scalar( $posted['layout'] ) || (string) $posted['layout'] !== $module['layout'] ) {
-                return false;
+        $filled  = array();
+
+        foreach ( is_array( $modules ) ? $modules : array() as $key => $module ) {
+            $layout = is_array( $module ) && isset( $module['layout'] ) && is_scalar( $module['layout'] ) ? (string) $module['layout'] : '';
+            if ( ! isset( $layouts[ $layout ] ) ) {
+                $filled[ $key ] = $module;
+                continue;
             }
-            foreach ( $layouts[ $module['layout'] ]['sub_fields'] as $sub => $definition ) {
-                $value = isset( $posted[ $sub ] ) && is_scalar( $posted[ $sub ] ) ? (string) $posted[ $sub ] : '';
-                if ( self::comparable( $value, $definition['type'] ) !== self::shown_cell( $module[ $sub ], $definition ) ) {
-                    return false;
+            foreach ( $layouts[ $layout ]['sub_fields'] as $sub => $definition ) {
+                if ( 'select' !== $definition['type'] && isset( $module[ $sub ] ) && ( ! is_scalar( $module[ $sub ] ) || '' !== trim( (string) $module[ $sub ] ) ) ) {
+                    $filled[ $key ] = $module;
+                    break;
                 }
             }
         }
 
-        return true;
+        return $filled;
     }
 
     /**
@@ -446,6 +439,10 @@ final class Lunara_Essays {
             'normal',
             'default'
         );
+
+        // WordPress's own Custom Fields box lists every module value and
+        // posts each one back on each save.
+        remove_meta_box( 'postcustom', $post_type, 'normal' );
     }
 
     /**
@@ -483,11 +480,10 @@ final class Lunara_Essays {
         wp_nonce_field( self::NONCE_ACTION, self::NONCE_NAME );
 
         echo '<div class="lunara-meta-fields lunara-essay-builder" data-lunara-rows data-next-index="' . esc_attr( count( $modules ) ) . '" data-max="' . esc_attr( self::MAX_MODULES ) . '">';
-        echo '<input type="hidden" name="' . esc_attr( self::PRESENT_NAME ) . '" value="1">';
         echo '<p class="description">' . esc_html__( 'Modules print after the main text, in this order. They show on the site only. Use Preview to see them.', 'lunara-core' ) . '</p>';
         echo '<ol class="lunara-essay-modules" data-lunara-rows-body data-lunara-sortable>';
         foreach ( $modules as $index => $module ) {
-            self::render_module( (string) $index, $module['layout'], $layouts[ $module['layout'] ], $module );
+            self::render_module( (string) $index, $module['layout'], $layouts[ $module['layout'] ], $module, true );
         }
         echo '</ol>';
 
@@ -508,50 +504,72 @@ final class Lunara_Essays {
             echo '</template>';
         }
         echo '</div>';
+
+        Lunara_Form_Copy::printed( self::PRINTED_NAME, $modules );
+        Lunara_Form_Copy::flush( self::COPY_NAME );
     }
 
     /**
      * Render one module card.
      *
+     * A stored module also adds a hidden copy of each control. See
+     * Lunara_Form_Copy. A template for a new module adds none.
+     *
      * @param string              $index      Position, or the template placeholder.
      * @param string              $layout     Layout name.
      * @param array<string,mixed> $definition Layout definition.
      * @param array<string,mixed> $module     Stored values.
+     * @param bool                $with_copy  Whether to add the hidden copies.
      */
-    private static function render_module( $index, $layout, $definition, $module ) {
+    private static function render_module( $index, $layout, $definition, $module, $with_copy = false ) {
         $base    = self::FIELD_NAME . '[' . $index . ']';
+        $copy    = self::COPY_NAME . '[' . $index . ']';
         $id_base = 'lunara-essay-' . $index;
 
         echo '<li class="lunara-essay-module lunara-essay-module-' . esc_attr( $layout ) . '" data-lunara-row data-layout="' . esc_attr( $layout ) . '">';
         echo '<div class="lunara-essay-module-head"><strong>' . esc_html( $definition['label'] ) . '</strong> <span class="lunara-meta-row-tools" data-lunara-row-tools></span></div>';
         echo '<input type="hidden" name="' . esc_attr( $base . '[layout]' ) . '" value="' . esc_attr( $layout ) . '">';
+        if ( $with_copy ) {
+            Lunara_Form_Copy::input( $copy . '[layout]', $layout, 'hidden' );
+        }
 
         foreach ( $definition['sub_fields'] as $sub => $field ) {
-            $id    = $id_base . '-' . $sub;
-            $name  = $base . '[' . $sub . ']';
-            $value = isset( $module[ $sub ] ) && is_scalar( $module[ $sub ] ) ? (string) $module[ $sub ] : '';
+            $id        = $id_base . '-' . $sub;
+            $name      = $base . '[' . $sub . ']';
+            $copy_name = $copy . '[' . $sub . ']';
+            $value     = isset( $module[ $sub ] ) && is_scalar( $module[ $sub ] ) ? (string) $module[ $sub ] : '';
 
             echo '<div class="lunara-meta-field lunara-meta-field-' . esc_attr( $field['type'] ) . '">';
             echo '<label class="lunara-meta-label" for="' . esc_attr( $id ) . '">' . esc_html( $field['label'] ) . '</label>';
 
-            if ( 'html' === $field['type'] ) {
-                echo '<textarea id="' . esc_attr( $id ) . '" class="widefat code" name="' . esc_attr( $name ) . '" rows="10">' . esc_textarea( $value ) . '</textarea>';
-                echo '<p class="description">' . esc_html__( 'Text or HTML. A blank line starts a new paragraph.', 'lunara-core' ) . '</p>';
-            } elseif ( 'textarea' === $field['type'] ) {
-                echo '<textarea id="' . esc_attr( $id ) . '" class="widefat" name="' . esc_attr( $name ) . '" rows="3">' . esc_textarea( $value ) . '</textarea>';
+            if ( 'html' === $field['type'] || 'textarea' === $field['type'] ) {
+                $attrs = 'html' === $field['type'] ? ' class="widefat code" rows="10"' : ' class="widefat" rows="3"';
+                echo '<textarea id="' . esc_attr( $id ) . '"' . $attrs . ' name="' . esc_attr( $name ) . '" autocomplete="off">' . esc_textarea( $value ) . '</textarea>';
+                if ( $with_copy ) {
+                    Lunara_Form_Copy::textarea( $copy_name, $value );
+                }
+                if ( 'html' === $field['type'] ) {
+                    echo '<p class="description">' . esc_html__( 'Text or HTML. A blank line starts a new paragraph.', 'lunara-core' ) . '</p>';
+                }
             } elseif ( 'image' === $field['type'] && class_exists( 'Lunara_Entity_Admin' ) ) {
-                Lunara_Entity_Admin::render_image_input( $id, $name, absint( $value ), $field['label'] );
+                Lunara_Entity_Admin::render_image_input( $id, $name, absint( $value ), $field['label'], $with_copy ? $copy_name : '' );
                 echo '<p class="description">' . esc_html__( 'The field holds the Media Library attachment ID.', 'lunara-core' ) . '</p>';
             } elseif ( 'select' === $field['type'] ) {
                 $current = isset( $field['choices'][ $value ] ) ? $value : (string) $field['default'];
-                echo '<select id="' . esc_attr( $id ) . '" name="' . esc_attr( $name ) . '">';
+                $options = '';
                 foreach ( $field['choices'] as $choice => $choice_label ) {
-                    echo '<option value="' . esc_attr( $choice ) . '"' . ( (string) $choice === $current ? ' selected' : '' ) . '>' . esc_html( $choice_label ) . '</option>';
+                    $options .= '<option value="' . esc_attr( $choice ) . '"' . ( (string) $choice === $current ? ' selected' : '' ) . '>' . esc_html( $choice_label ) . '</option>';
                 }
-                echo '</select>';
+                echo '<select id="' . esc_attr( $id ) . '" name="' . esc_attr( $name ) . '" autocomplete="off">' . $options . '</select>';
+                if ( $with_copy ) {
+                    Lunara_Form_Copy::select( $copy_name, $options );
+                }
             } else {
                 $mode = 'url' === $field['type'] ? ' inputmode="url" spellcheck="false"' : ( 'image' === $field['type'] ? ' inputmode="numeric"' : '' );
                 echo '<input type="text" id="' . esc_attr( $id ) . '" class="widefat" name="' . esc_attr( $name ) . '" value="' . esc_attr( $value ) . '" autocomplete="off"' . $mode . '>';
+                if ( $with_copy ) {
+                    Lunara_Form_Copy::input( $copy_name, $value );
+                }
             }
 
             if ( ! empty( $field['help'] ) ) {
@@ -568,9 +586,11 @@ final class Lunara_Essays {
      *
      * Returns at once when the box nonce is absent. A programmatic
      * wp_update_post() fires save_post with no form, and must change
-     * nothing. An essay that comes back as the box showed it is not
-     * cleaned and not rewritten. An empty list deletes the module rows and
-     * nothing else. The editor is told when an address or the whole essay
+     * nothing. The box prints a hidden copy of every control
+     * (Lunara_Form_Copy). An essay that comes back as its copy did was not
+     * edited. It is not cleaned and not rewritten, whatever is stored by
+     * then. A form without the copies is not complete and saves nothing. An
+     * empty list deletes the module rows and nothing else. The editor is told when an address or the whole essay
      * could not be saved.
      *
      * @param int          $post_id Post ID.
@@ -605,23 +625,29 @@ final class Lunara_Essays {
         if ( ! in_array( $post_type, self::post_types(), true ) || ! current_user_can( 'edit_post', $post_id ) ) {
             return;
         }
-        if ( empty( $_POST[ self::PRESENT_NAME ] ) ) {
+        $copies = Lunara_Form_Copy::posted( self::COPY_NAME );
+        if ( null === $copies ) {
             return;
         }
 
         $raw = isset( $_POST[ self::FIELD_NAME ] ) && is_array( $_POST[ self::FIELD_NAME ] )
             ? wp_unslash( $_POST[ self::FIELD_NAME ] )
             : array();
-
-        $stored = self::get_modules( $post_id );
-        if ( self::is_untouched( $raw, $stored ) ) {
+        if ( self::filled_modules( $raw ) === self::filled_modules( $copies ) ) {
             return;
         }
+
+        // The essay was edited. While the stored essay is still the one the
+        // box printed, each value the editor did not edit keeps its stored
+        // text.
+        $stored  = self::get_modules( $post_id );
+        $printed = isset( $_POST[ self::PRINTED_NAME ] ) ? wp_unslash( $_POST[ self::PRINTED_NAME ] ) : null;
+        $raw     = Lunara_Form_Copy::is_printed( $printed, $stored ) ? self::with_stored_values( $raw, $copies, $stored ) : array_values( $raw );
 
         // Prose follows the post content rule: a user who may post
         // unfiltered HTML keeps it, anyone else has it filtered.
         $filter_html = ! current_user_can( 'unfiltered_html' );
-        $clean       = self::sanitize_modules( array_values( $raw ), $filter_html, $stored );
+        $clean       = self::sanitize_modules( $raw, $filter_html, $stored );
         $messages    = self::refused_addresses( $raw, $stored );
 
         if ( $clean !== $stored && ! self::set_modules( $post_id, $clean, $filter_html ) ) {
@@ -660,7 +686,7 @@ final class Lunara_Essays {
                     continue;
                 }
                 $typed = (string) $module[ $sub ];
-                if ( '' === trim( $typed ) || isset( $kept[ $layout ][ $sub ][ self::comparable( $typed, 'url' ) ] ) ) {
+                if ( '' === trim( $typed ) || isset( $kept[ $layout ][ $sub ][ md5( $typed ) ] ) ) {
                     continue;
                 }
                 if ( '' === self::sanitize_cell( $typed, $definition, true ) ) {

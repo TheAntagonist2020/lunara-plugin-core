@@ -127,11 +127,22 @@ function lunara_entity_admin_meta( $post_id ) {
 	return $GLOBALS['lunara_box_test']['meta'][ $post_id ] ?? array();
 }
 
+/** Stored roles as text, for a message. */
+function lunara_entity_admin_text( $roles ) {
+	return (string) json_encode( $roles );
+}
+
 // 1. Hooks and boxes.
 $GLOBALS['lunara_box_test']['translations'] = 0;
 Lunara_Entity_Admin::init();
 lunara_box_same( 0, $GLOBALS['lunara_box_test']['translations'], 'Hooking the boxes while plugins load translates nothing.' );
 $actions = $GLOBALS['lunara_box_test']['actions'];
+// WordPress adds its own Custom Fields box first, on a post type that
+// supports custom fields. That box lists these keys and posts every one back
+// on each save, through the registered sanitizers.
+foreach ( array( 'movie', 'person', 'ledger_entry', 'post' ) as $post_type ) {
+	add_meta_box( 'postcustom', 'Custom Fields', 'post_custom_meta_box', $post_type, 'normal', 'core' );
+}
 foreach ( array( 'movie', 'person', 'ledger_entry' ) as $post_type ) {
 	lunara_box_true( isset( $actions[ 'add_meta_boxes_' . $post_type ], $actions[ 'save_post_' . $post_type ] ), "The {$post_type} box and its save handler must be hooked." );
 	foreach ( $actions[ 'add_meta_boxes_' . $post_type ] as $callback ) {
@@ -141,10 +152,11 @@ foreach ( array( 'movie', 'person', 'ledger_entry' ) as $post_type ) {
 foreach ( $actions['add_meta_boxes_movie'] as $callback ) {
 	call_user_func( $callback, (object) array( 'post_type' => 'post' ) );
 }
-lunara_box_same( array( 'movie', 'person', 'ledger_entry' ), array_keys( $GLOBALS['lunara_box_test']['meta_boxes'] ), 'A box is added on the three entity screens and nowhere else.' );
-foreach ( $GLOBALS['lunara_box_test']['meta_boxes'] as $screen => $boxes ) {
-	lunara_box_same( 1, count( $boxes ), "The {$screen} screen gets exactly one box." );
+foreach ( array( 'movie', 'person', 'ledger_entry' ) as $post_type ) {
+	lunara_box_same( array( Lunara_Entity_Admin::boxes()[ $post_type ]['id'] ), array_keys( $GLOBALS['lunara_box_test']['meta_boxes'][ $post_type ] ), "The {$post_type} screen gets exactly one box, and the Custom Fields box is gone." );
 }
+lunara_box_same( array( 'postcustom' ), array_keys( $GLOBALS['lunara_box_test']['meta_boxes']['post'] ), 'A screen with no entity box gets nothing and keeps its Custom Fields box.' );
+$GLOBALS['lunara_box_test']['meta_boxes'] = array();
 foreach ( array_keys( $actions ) as $hook ) {
 	lunara_box_true( 0 !== strpos( $hook, 'acf/' ), 'No field-plugin hook may be registered: ' . $hook );
 }
@@ -153,7 +165,8 @@ foreach ( array_keys( $actions ) as $hook ) {
 $form   = lunara_entity_admin_form( 20 );
 $fields = $form['lunara_entity'];
 lunara_box_same( 'valid:lunara_entity_fields_save', $form['lunara_entity_fields_nonce'], 'The box carries its own nonce.' );
-lunara_box_same( array_keys( Lunara_Entity_Meta::schema()['movie'] ), $form['lunara_entity_present'], 'Every Film Dossier field is printed with its marker.' );
+lunara_box_same( $form['lunara_entity'], $form['lunara_entity_copy'], 'Every Film Dossier control is printed with a hidden copy that posts the same value.' );
+lunara_box_same( '1', $form['lunara_entity_copy_end'], 'The copies end with the marker that says the form is complete.' );
 lunara_box_same( '2019', $fields['release_year'], 'The stored year is shown.' );
 lunara_box_same( '2024-05-17', $fields['release_date'], 'A stored Ymd date is shown to the date input as Y-m-d.' );
 lunara_box_same( array( '32', '31' ), $fields['directors'], 'Stored directors are ticked, in stored order.' );
@@ -309,18 +322,32 @@ $_POST = array();
 lunara_box_same( array(), lunara_box_writes(), 'A post type without a box writes nothing.' );
 lunara_box_same( $before, lunara_entity_admin_meta( 20 ), 'None of the refused saves changed the Film Dossier.' );
 
-// 7. Only a field the box printed is saved. A field that was not posted is never blanked.
-$partial = array(
-	'post_ID'                   => '20',
-	'lunara_entity_fields_nonce' => 'valid:lunara_entity_fields_save',
-	'lunara_entity_present'     => array( 'runtime', 'genres' ),
-	'lunara_entity'             => array( 'runtime' => '134 min', 'release_year' => '1888' ),
-);
+// 7. A form that is not complete saves nothing. The copies and their end
+// marker are the last thing the box prints, so a page that was cut short,
+// or a form built without them, cannot empty a list or a table.
+$before = lunara_entity_admin_meta( 20 );
+$cut    = lunara_entity_admin_form( 20 );
+unset( $cut['lunara_entity_copy_end'] );
+$cut['lunara_entity']['runtime'] = '134 min';
+unset( $cut['lunara_entity']['directors'], $cut['lunara_entity']['where_to_watch'] );
+lunara_entity_admin_save( 20, $cut );
+lunara_box_same( array(), lunara_box_writes(), 'A form without the end marker writes nothing.' );
+$cut = lunara_entity_admin_form( 20 );
+unset( $cut['lunara_entity_copy'], $cut['lunara_entity_copy_end'], $cut['lunara_entity']['directors'], $cut['lunara_entity']['where_to_watch'] );
+lunara_entity_admin_save( 20, $cut );
+lunara_box_same( array(), lunara_box_writes(), 'A form that ends before the copies writes nothing.' );
+lunara_box_same( $before, lunara_entity_admin_meta( 20 ), 'A form that is not complete leaves every row as it was.' );
+
+// A field the form does not hold at all, neither control nor copy, is left alone.
+$partial = lunara_entity_admin_form( 20 );
+foreach ( array( 'genres', 'directors', 'where_to_watch', 'release_year' ) as $absent ) {
+	unset( $partial['lunara_entity'][ $absent ], $partial['lunara_entity_copy'][ $absent ] );
+}
+$partial['lunara_entity']['runtime'] = '134 min';
 lunara_entity_admin_save( 20, $partial );
-lunara_box_same( '134 min', get_post_meta( 20, 'runtime' ), 'A printed and posted field is saved.' );
-lunara_box_same( 'Thriller, Drama', get_post_meta( 20, 'genres' ), 'A printed text field that did not come back is left alone.' );
-lunara_box_same( '2020', get_post_meta( 20, 'release_year' ), 'A posted value with no marker is ignored.' );
-lunara_box_same( array( '31', '32', '33' ), get_post_meta( 20, 'directors' ), 'A relationship the box did not print is not emptied.' );
+lunara_box_same( array( array( 'update', 20, 'runtime' ), array( 'update', 20, '_runtime' ) ), lunara_box_writes(), 'Only the edited field and its reference row are written.' );
+lunara_box_same( '134 min', get_post_meta( 20, 'runtime' ), 'The edited field is saved.' );
+lunara_box_same( array( '31', '32', '33' ), get_post_meta( 20, 'directors' ), 'A relationship the form does not hold is not emptied.' );
 
 // 8. A value that cannot be understood is refused, the old value stays, and the editor is told.
 $form                                       = lunara_entity_admin_form( 20 );
@@ -383,13 +410,26 @@ lunara_box_true( ! isset( $GLOBALS['lunara_box_test']['transients']['lunara_enti
 $form = lunara_entity_admin_form( 24 );
 lunara_box_same( array( '31' ), $form['lunara_entity']['directors'], 'A relationship stored as integers is shown ticked.' );
 lunara_box_same( array( '33', '999' ), $form['lunara_entity']['principal_cast'], 'A link to a missing post is still shown, so it is not lost unseen.' );
+$before = lunara_entity_admin_meta( 24 );
 lunara_entity_admin_save( 24, $form );
-lunara_box_same( array( '31' ), get_post_meta( 24, 'directors' ), 'An edit screen save rewrites integer IDs as string IDs.' );
-lunara_box_same( array( '33' ), get_post_meta( 24, 'principal_cast' ), 'A link to a post that is not a Talent Profile is dropped on save.' );
+lunara_box_same( array(), lunara_box_writes(), 'An untouched save of integer IDs and a missing post writes nothing.' );
+lunara_box_same( $before, lunara_entity_admin_meta( 24 ), 'The integer IDs and the link to the missing post stay as they are stored.' );
+
+// Editing a list stores it as string IDs. A link that is already stored is
+// kept, also when its post is gone. Unticking it removes it.
+$form['lunara_entity']['directors']      = array( '31', '32' );
+$form['lunara_entity']['principal_cast'] = array( '33', '999', '31', '20' );
+lunara_entity_admin_save( 24, $form );
+lunara_box_same( array( '31', '32' ), get_post_meta( 24, 'directors' ), 'An edited list is stored as string IDs.' );
 lunara_box_true( false !== strpos( serialize( get_post_meta( 24, 'directors' ) ), '"31"' ), 'The saved relationship matches a quoted-ID query.' );
+lunara_box_same( array( '33', '999', '31' ), get_post_meta( 24, 'principal_cast' ), 'Adding a name keeps the stored link to a missing post; a new link that is not a Talent Profile is refused.' );
+$form                                    = lunara_entity_admin_form( 24 );
+$form['lunara_entity']['principal_cast'] = array( '33', '31' );
+lunara_entity_admin_save( 24, $form );
+lunara_box_same( array( '33', '31' ), get_post_meta( 24, 'principal_cast' ), 'Unticking the missing post removes it.' );
 $form = lunara_entity_admin_form( 24 );
 lunara_entity_admin_save( 24, $form );
-lunara_box_same( array(), lunara_box_writes(), 'Once stored as strings, an untouched save writes nothing.' );
+lunara_box_same( array(), lunara_box_writes(), 'An untouched save after the edit writes nothing.' );
 
 // 10. Talent Profile.
 $form = lunara_entity_admin_form( 31 );
@@ -533,6 +573,82 @@ $form['lunara_entity']['backdrop_image'] = '556';
 lunara_entity_admin_save( 27, $form );
 lunara_box_same( '555', get_post_meta( 27, 'backdrop_image' ), 'A changed backdrop that is not an image is refused and the old value stays.' );
 lunara_box_same( 1, count( $GLOBALS['lunara_box_test']['transients']['lunara_entity_notice_27_7'] ?? array() ), 'The refused change leaves one message.' );
+
+// 11c. Stored values a one-line input cannot show exactly. A literal entity
+// reaches the browser decoded, and roles can be stored in another order, as
+// labels, as one string or with a value the box has no tick box for. The
+// control and its copy still post the same thing, so nothing is written.
+$GLOBALS['lunara_box_test']['post_types'][28] = 'movie';
+$GLOBALS['lunara_box_test']['post_types'][34] = 'person';
+$GLOBALS['lunara_box_test']['post_types'][43] = 'ledger_entry';
+$GLOBALS['lunara_box_test']['meta'][28]       = array(
+	'genres'                         => 'Drama &amp; Romance',
+	'content_rating'                 => 'It&#8217;s PG',
+	'release_date'                   => '1962',
+	'tmdb_backdrop_url'              => '//image.example.test/a.jpg',
+	'where_to_watch'                 => '2',
+	'where_to_watch_0_provider_name' => 'Barnes &amp; Noble',
+	'where_to_watch_0_access_type'   => 'buy',
+	'where_to_watch_0_url'           => 'https://example.test/bn',
+	'where_to_watch_1_provider_name' => 'Library',
+	'where_to_watch_1_access_type'   => 'free',
+	'where_to_watch_1_url'           => 'https://example.test/library',
+);
+$GLOBALS['lunara_box_test']['meta'][43]       = array( 'category' => 'ART DIRECTION &amp; SET DECORATION', 'won' => '0' );
+$form = lunara_entity_admin_form( 28 );
+lunara_box_same( 'Drama & Romance', $form['lunara_entity']['genres'], 'A browser posts a stored entity back decoded.' );
+foreach ( array( 28, 43 ) as $entity_id ) {
+	$form   = lunara_entity_admin_form( $entity_id );
+	$before = lunara_entity_admin_meta( $entity_id );
+	lunara_entity_admin_save( $entity_id, $form );
+	lunara_box_same( array(), lunara_box_writes(), "An untouched save of post {$entity_id} with stored entities writes nothing." );
+	lunara_box_same( $before, lunara_entity_admin_meta( $entity_id ), "Post {$entity_id} keeps its stored entities, its odd date and its unknown access type." );
+}
+foreach ( array( array( 'actor', 'director' ), array( 'Director' ), array( 'director', 'producer' ), 'actor' ) as $stored_roles ) {
+	$GLOBALS['lunara_box_test']['meta'][34] = array( 'roles' => $stored_roles );
+	lunara_entity_admin_save( 34, lunara_entity_admin_form( 34 ) );
+	lunara_box_same( array(), lunara_box_writes(), 'An untouched save leaves roles alone, however they are stored: ' . lunara_entity_admin_text( $stored_roles ) );
+	lunara_box_same( $stored_roles, get_post_meta( 34, 'roles' ), 'The stored roles are unchanged: ' . lunara_entity_admin_text( $stored_roles ) );
+}
+
+// 11d. A form that was loaded before another writer changed the post. The
+// graph builder, an import or a second tab stores newer values. The editor
+// then updates the older form without touching the box. Nothing goes back.
+$GLOBALS['lunara_box_test']['post_types'][29] = 'movie';
+$GLOBALS['lunara_box_test']['meta'][29]       = array( 'directors' => array( '31' ), 'genres' => 'Drama' );
+$stale_form                                   = lunara_entity_admin_form( 29 );
+$GLOBALS['lunara_box_test']['meta'][29]       = array(
+	'directors'                      => array( '31', '32' ),
+	'principal_cast'                 => array( '33' ),
+	'genres'                         => 'Drama',
+	'release_year'                   => '1999',
+	'runtime'                        => '110 min',
+	'backdrop_image'                 => '202',
+	'where_to_watch'                 => '1',
+	'where_to_watch_0_provider_name' => 'Mubi',
+	'where_to_watch_0_access_type'   => 'stream',
+	'where_to_watch_0_url'           => 'https://example.test/mubi',
+);
+$newer = lunara_entity_admin_meta( 29 );
+lunara_entity_admin_save( 29, $stale_form );
+lunara_box_same( array(), lunara_box_writes(), 'An untouched older form writes nothing.' );
+lunara_box_same( $newer, lunara_entity_admin_meta( 29 ), 'The values another writer stored after the form was loaded are all still there.' );
+
+// One real edit in the older form writes that one field and nothing else.
+$stale_form['lunara_entity']['genres'] = 'Drama, Mystery';
+lunara_entity_admin_save( 29, $stale_form );
+lunara_box_same( 'Drama, Mystery', get_post_meta( 29, 'genres' ), 'The field the editor changed in the older form is saved.' );
+$newer['genres']  = 'Drama, Mystery';
+$newer['_genres'] = get_post_meta( 29, '_genres' );
+lunara_box_same( $newer, lunara_entity_admin_meta( 29 ), 'Every other field keeps the newer value.' );
+
+// A blank row the script added, with nothing typed, is not an edit.
+$stale_form                                              = lunara_entity_admin_form( 29 );
+$stale_form['lunara_entity']['where_to_watch']['n5']     = array( 'provider_name' => '', 'access_type' => '', 'url' => '' );
+$GLOBALS['lunara_box_test']['meta'][29]['where_to_watch_0_provider_name'] = 'Mubi UK';
+lunara_entity_admin_save( 29, $stale_form );
+lunara_box_same( array(), lunara_box_writes(), 'An added blank row writes nothing.' );
+lunara_box_same( 'Mubi UK', get_post_meta( 29, 'where_to_watch_0_provider_name' ), 'The newer provider name is still there.' );
 
 // The box markup parses cleanly: no stray quote and no broken attribute.
 // An unknown tag (the <template> element) is the one thing this parser

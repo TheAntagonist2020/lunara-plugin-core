@@ -21,15 +21,19 @@ const fixtureFile = path.join(__dirname, 'fixtures/meta-fields-editor.php');
 const script = path.join(__dirname, '../assets/js/lunara-meta-fields.js');
 const style = fs.readFileSync(path.join(__dirname, '../assets/css/lunara-meta-fields.css'), 'utf8');
 const boxes = execFileSync('php', [fixtureFile], { encoding: 'utf8' });
+// The same boxes over stored values a browser does not post back byte for byte.
+const oldShapes = { ...process.env, LUNARA_FIXTURE_DATA: 'old-shapes' };
+const oldBoxes = execFileSync('php', [fixtureFile], { encoding: 'utf8', env: oldShapes });
 
 // WordPress gives .button a display value. The stylesheet must still keep a
 // hidden control hidden, so the fixture carries that admin rule.
-const markup = '<!doctype html><html><head><style>.button{display:inline-block}' + style + '</style></head><body>' +
-    '<form id="post"><input id="title" name="post_title" value="Saved post">' + boxes +
+const document = html => '<!doctype html><html><head><style>.button{display:inline-block}' + style + '</style></head><body>' +
+    '<form id="post"><input id="title" name="post_title" value="Saved post">' + html +
     '<button type="submit" id="publish">Update</button></form></body></html>';
+const markup = document(boxes);
 
 // Hand the browser's form body to the real save handlers.
-const save = body => JSON.parse(execFileSync('php', [fixtureFile, 'save'], { encoding: 'utf8', input: body }));
+const save = (body, env = process.env) => JSON.parse(execFileSync('php', [fixtureFile, 'save'], { encoding: 'utf8', input: body, env }));
 
 const movie = '#lunara_movie_fields';
 const essay = '#lunara_essay_builder';
@@ -49,7 +53,7 @@ const backdrop = movie + ' [data-name="backdrop_image"]';
         page.setDefaultTimeout(4000);
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
-        await page.route('http://lunara-editor.test/**', route => route.fulfill({ contentType: 'text/html', body: markup }));
+        await page.route('http://lunara-editor.test/**', route => route.fulfill({ contentType: 'text/html', body: settings.markup || markup }));
         await page.goto('http://lunara-editor.test/fixture');
         await page.evaluate(withMedia => {
             const people = {
@@ -123,6 +127,37 @@ const backdrop = movie + ' [data-name="backdrop_image"]';
             equal(stored.directors, ['32', '31'], 'Stored directors are posted');
             equal(stored.where_to_watch.length, 2, 'Stored providers are posted; the blank row is ignored');
             equal(stored.modules.map(module => module.layout), ['prose', 'pullquote', 'inset_frame'], 'Stored modules are posted');
+        });
+
+        // The box prints a hidden copy of every control. The browser treats
+        // both the same way, so an untouched form posts equal pairs whatever
+        // it does to the stored text on the way.
+        for (const withScript of [false, true]) {
+            await run('Stored values a browser changes on the way are left alone on an untouched save' + (withScript ? '' : ', also with no script'), { markup: document(oldBoxes), script: withScript }, async page => {
+                const form = Object.fromEntries(new URLSearchParams(await body(page)));
+                equal(form['lunara_entity[genres]'], 'Drama & Romance,  Comedy ', 'The browser posts a stored entity back decoded');
+                equal(form['lunara_entity[release_date]'], '', 'The browser posts nothing for a stored date that is not a date');
+                equal(form['lunara_essay_modules[0][text]'].startsWith('\n<p>'), true, 'The browser drops one leading line break of a text area');
+                equal(form['lunara_entity_copy[genres]'], form['lunara_entity[genres]'], 'The hidden copy of an input posts the same value');
+                equal(form['lunara_essay_modules_copy[0][text]'], form['lunara_essay_modules[0][text]'], 'The hidden copy of a text area posts the same value');
+                equal(await page.locator('.lunara-form-copy input, .lunara-form-copy textarea, .lunara-form-copy select').evaluateAll(nodes => nodes.filter(node => node.offsetParent !== null).length), 0, 'No hidden copy is shown or can take focus');
+                const stored = save(await body(page), oldShapes);
+                equal(stored.writes, 0, 'The untouched form, as a browser posts it, writes nothing');
+                equal(stored.unchanged, true, 'Every stored row is as it was');
+            });
+        }
+
+        await run('Editing one value keeps the stored text of the values beside it', { markup: document(oldBoxes) }, async page => {
+            await page.locator(movie + ' [data-name="release_year"] input').fill('2020');
+            await page.locator(essay + ' [data-lunara-row][data-layout="video_spread"] input[name$="[note]"]').fill('A new note');
+            const stored = save(await body(page), oldShapes);
+            equal(stored.modules, [
+                { layout: 'prose', text: '\n\n<p>Starts after a blank line.</p>\n<script>stored()</script> &amp; more ' },
+                { layout: 'pullquote', quote: '\r\n\r\nQuote after two line breaks.\n', attribution: 'Tom  &amp; Jerry' },
+                { layout: 'video_spread', video: 'youtu.be/dQw4w9WgXcQ', note: 'A new note' }
+            ], 'The edited note is stored and every other essay value keeps its stored bytes');
+            equal(stored.directors, [32, 31, 999], 'A list the editor did not touch keeps its stored shape and its link to a missing post');
+            equal(stored.where_to_watch[0].provider_name, ' Barnes &amp; Noble ', 'A table the editor did not touch keeps its stored text');
         });
 
         await run('The provider table adds, moves and removes rows', {}, async page => {

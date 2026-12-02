@@ -143,6 +143,14 @@ function esc_attr_e( $value ) { echo esc_attr( $value ); }
 function esc_url_raw( $value ) { return (string) $value; }
 function rest_url( $path ) { return 'https://example.test/wp-json/' . ltrim( $path, '/' ); }
 function wp_create_nonce() { return 'nonce'; }
+function wp_verify_nonce( $nonce, $action ) { return 'nonce:' . $action === $nonce; }
+
+/** Save a Review from its Classic Editor form: the request the harvest acts on. */
+function lunara_review_import_editor_save( $review_id ) {
+    $_POST = array( 'post_ID' => (string) $review_id, 'lunara_debrief_nonce' => 'nonce:lunara_debrief_nonce' );
+    Lunara_Review_Draft_Import_Admin::harvest_embedded_debrief_on_save( $review_id, get_post( $review_id ), true );
+    $_POST = array();
+}
 
 function get_current_screen() {
     return (object) array( 'post_type' => 'review' );
@@ -456,7 +464,17 @@ lunara_review_import_assert_same( 7, substr_count( $GLOBALS['lunara_review_impor
 lunara_review_import_assert_same( 'complete', get_post_meta( 60, Lunara_Review_Draft_Import_Admin::SOURCE_META, true )['status'], 'Recovery must promote the source record to complete.' );
 lunara_review_import_assert_same( hash( 'sha256', $html ), get_post_meta( 60, Lunara_Review_Draft_Import_Admin::HASH_META, true ), 'Only a verified complete recovery may mark the source hash.' );
 
+// Quick Edit, Bulk Edit and a save made by code carry no editor form. The
+// body of the Review and its fields are left alone.
+$before_harvest = serialize( array( $GLOBALS['lunara_review_import_test']['posts'][80], $GLOBALS['lunara_review_import_test']['meta'][80] ?? array() ) );
 Lunara_Review_Draft_Import_Admin::harvest_embedded_debrief_on_save( 80, get_post( 80 ), true );
+$_POST = array( 'post_ID' => '80', '_inline_edit' => 'nonce' );
+Lunara_Review_Draft_Import_Admin::harvest_embedded_debrief_on_save( 80, get_post( 80 ), true );
+$_POST = array( 'post_ID' => '81', 'lunara_debrief_nonce' => 'nonce:lunara_debrief_nonce' );
+Lunara_Review_Draft_Import_Admin::harvest_embedded_debrief_on_save( 80, get_post( 80 ), true );
+$_POST = array();
+lunara_review_import_assert_same( $before_harvest, serialize( array( $GLOBALS['lunara_review_import_test']['posts'][80], $GLOBALS['lunara_review_import_test']['meta'][80] ?? array() ) ), 'A save with no editor form of that Review must not change its body or its fields.' );
+lunara_review_import_editor_save( 80 );
 lunara_review_import_assert_true( false === strpos( $GLOBALS['lunara_review_import_test']['posts'][80]['post_content'], 'LUNARA DEBRIEF' ), 'Classic Editor save harvesting must remove the inline Debrief duplicate from article content.' );
 lunara_review_import_assert_true( false === strpos( $GLOBALS['lunara_review_import_test']['posts'][80]['post_content'], 'The Fog of War' ), 'Classic Editor save harvesting must keep companion films outside article prose.' );
 lunara_review_import_assert_same( '4.5', get_post_meta( 80, '_lunara_score', true ), 'Classic Editor embedded Debrief score must fill an empty Review score.' );
@@ -472,7 +490,7 @@ lunara_review_import_assert_true( in_array( 80, $GLOBALS['lunara_review_import_t
 $whiplash_source   = get_post( 81 )->post_content;
 $whiplash_document = Lunara_Review_Draft_Parser::parse( $whiplash_source );
 lunara_review_import_assert_true( $whiplash_document['valid'], 'The Whiplash-format source must satisfy the full metadata parser before Classic Editor harvesting: ' . implode( ', ', $whiplash_document['errors'] ) );
-Lunara_Review_Draft_Import_Admin::harvest_embedded_debrief_on_save( 81, get_post( 81 ), true );
+lunara_review_import_editor_save( 81 );
 lunara_review_import_assert_true( false === strpos( $GLOBALS['lunara_review_import_test']['posts'][81]['post_content'], 'LUNARA DEBRIEF' ), 'Whiplash-format harvesting must remove the inline Debrief duplicate.' );
 lunara_review_import_assert_true( false === strpos( $GLOBALS['lunara_review_import_test']['posts'][81]['post_content'], 'private editorial note' ), 'Whiplash-format harvesting must keep the trailing private Build note out of public content.' );
 lunara_review_import_assert_same( '4.0', get_post_meta( 81, '_lunara_score', true ), 'Whiplash-format decimal scores must fill the canonical Review score.' );
@@ -556,7 +574,7 @@ foreach ( array( 110 => '4.0', 111 => '5.0', 112 => '3.5' ) as $scored_id => $sc
 // The same on an editor save with a pasted inline Debrief scored 4.0/5.
 $GLOBALS['lunara_review_import_test']['posts'][113] = array( 'post_type' => 'review', 'post_status' => 'draft', 'post_title' => 'Whiplash Review', 'post_content' => $whiplash_source, 'post_excerpt' => '' );
 lunara_review_import_assert_true( false !== strpos( get_post( 113 )->post_content, '<li><strong>Score:</strong> 4.0/5</li>' ), 'The pasted Debrief is scored 4.0/5.' );
-Lunara_Review_Draft_Import_Admin::harvest_embedded_debrief_on_save( 113, get_post( 113 ), true );
+lunara_review_import_editor_save( 113 );
 lunara_review_import_assert_true( false === strpos( get_post( 113 )->post_content, 'LUNARA DEBRIEF' ), 'A pasted Debrief scored 4.0/5 leaves the body on the first save.' );
 lunara_review_import_assert_same( 4.0, (float) Lunara_Review_Metadata::read( 113, '_lunara_score' ), 'The pasted 4.0/5 score is stored.' );
 lunara_review_import_assert_same( 'Rent/buy (Apple TV, Prime Video, Vudu)', get_post_meta( 113, '_lunara_where', true ), 'Where to Watch is filled on the same save as a 4.0/5 score.' );

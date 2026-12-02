@@ -470,12 +470,31 @@ final class Lunara_Review_Draft_Import_Admin {
     }
 
     /**
+     * Whether this request is the Classic Editor form of that Review.
+     *
+     * The form carries the Review Controls nonce and the Review's ID. Quick
+     * Edit, Bulk Edit and a save made by code carry neither.
+     *
+     * @param int $review_id Review being saved.
+     * @return bool
+     */
+    private static function is_editor_form_save( $review_id ) {
+        return isset( $_POST['lunara_debrief_nonce'], $_POST['post_ID'] )
+            && is_scalar( $_POST['lunara_debrief_nonce'] )
+            && is_scalar( $_POST['post_ID'] )
+            && absint( wp_unslash( $_POST['post_ID'] ) ) === absint( $review_id )
+            && wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['lunara_debrief_nonce'] ) ), 'lunara_debrief_nonce' );
+    }
+
+    /**
      * Harvest a pasted inline Debrief from Classic Editor saves.
      *
      * The full importer remains the safest path for new drafts. This hook is
-     * deliberately narrow: it runs only when saved Review content still
-     * contains the LUNARA DEBRIEF marker, fills empty Debrief fields, and then
-     * removes the inline duplicate from the article body.
+     * deliberately narrow: it runs only when the editor saves the Review
+     * from its Classic Editor form and the saved content still contains the
+     * LUNARA DEBRIEF marker. It fills empty Debrief fields and then removes
+     * the inline duplicate from the article body. Quick Edit, Bulk Edit, an
+     * autosave and a save made by code leave the body and the fields alone.
      *
      * @param int     $review_id Review post ID.
      * @param WP_Post $post      Saved Review post.
@@ -498,6 +517,12 @@ final class Lunara_Review_Draft_Import_Admin {
             return;
         }
 
+        // A background autosave of a draft saves the real post. It must not
+        // move the Debrief out of the text while the editor is still typing.
+        if ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) {
+            return;
+        }
+
         if ( function_exists( 'wp_is_post_autosave' ) && wp_is_post_autosave( $review_id ) ) {
             return;
         }
@@ -506,7 +531,7 @@ final class Lunara_Review_Draft_Import_Admin {
             return;
         }
 
-        if ( ! current_user_can( 'edit_post', $review_id ) ) {
+        if ( ! current_user_can( 'edit_post', $review_id ) || ! self::is_editor_form_save( $review_id ) ) {
             return;
         }
 
@@ -549,17 +574,23 @@ final class Lunara_Review_Draft_Import_Admin {
 
         $clean_content = (string) $parsed['content'];
         if ( (string) $post->post_content !== $clean_content ) {
+            // The flag must not stay on when a save hook throws and the
+            // caller catches it. Every later Review save in the same
+            // process would be skipped.
             self::$harvesting_embedded_debrief = true;
-            $updated = wp_update_post(
-                wp_slash(
-                    array(
-                        'ID'           => $review_id,
-                        'post_content' => $clean_content,
-                    )
-                ),
-                true
-            );
-            self::$harvesting_embedded_debrief = false;
+            try {
+                $updated = wp_update_post(
+                    wp_slash(
+                        array(
+                            'ID'           => $review_id,
+                            'post_content' => $clean_content,
+                        )
+                    ),
+                    true
+                );
+            } finally {
+                self::$harvesting_embedded_debrief = false;
+            }
 
             if ( is_wp_error( $updated ) ) {
                 return;

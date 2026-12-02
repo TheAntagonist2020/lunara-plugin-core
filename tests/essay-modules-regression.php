@@ -199,6 +199,11 @@ $GLOBALS['lunara_box_test']['translations'] = 0;
 Lunara_Essays::init();
 lunara_box_same( 0, $GLOBALS['lunara_box_test']['translations'], 'Hooking the box while plugins load translates nothing.' );
 $actions = $GLOBALS['lunara_box_test']['actions'];
+// WordPress adds its own Custom Fields box first. It lists every module
+// value and posts each one back on each save.
+foreach ( array( 'journal', 'post', 'review', 'page' ) as $post_type ) {
+	add_meta_box( 'postcustom', 'Custom Fields', 'post_custom_meta_box', $post_type, 'normal', 'core' );
+}
 foreach ( array( 'journal', 'post', 'review' ) as $post_type ) {
 	lunara_box_true( isset( $actions[ 'add_meta_boxes_' . $post_type ], $actions[ 'save_post_' . $post_type ] ), "The Essay Builder box and its save handler are hooked on {$post_type}." );
 	foreach ( $actions[ 'add_meta_boxes_' . $post_type ] as $callback ) {
@@ -206,9 +211,12 @@ foreach ( array( 'journal', 'post', 'review' ) as $post_type ) {
 	}
 }
 foreach ( $actions['add_meta_boxes_post'] as $callback ) {
-	call_user_func( $callback, (object) array( 'post_type' => 'movie' ) );
+	call_user_func( $callback, (object) array( 'post_type' => 'page' ) );
 }
-lunara_box_same( array( 'journal', 'post', 'review' ), array_keys( $GLOBALS['lunara_box_test']['meta_boxes'] ), 'The box is added on the three essay screens and nowhere else.' );
+foreach ( array( 'journal', 'post', 'review' ) as $post_type ) {
+	lunara_box_same( array( Lunara_Essays::META_BOX_ID ), array_keys( $GLOBALS['lunara_box_test']['meta_boxes'][ $post_type ] ), "The {$post_type} screen gets the Essay Builder box, and the Custom Fields box is gone." );
+}
+lunara_box_same( array( 'postcustom' ), array_keys( $GLOBALS['lunara_box_test']['meta_boxes']['page'] ), 'A screen with no Essay Builder gets nothing and keeps its Custom Fields box.' );
 foreach ( array_keys( $actions ) as $hook ) {
 	lunara_box_true( 0 !== strpos( $hook, 'acf/' ), 'No field-plugin hook may be registered: ' . $hook );
 }
@@ -217,6 +225,8 @@ foreach ( array_keys( $actions ) as $hook ) {
 $form = lunara_essay_form( 70 );
 lunara_box_same( 'valid:lunara_essay_modules_save', $form['lunara_essay_modules_nonce'], 'The box carries its own nonce.' );
 lunara_box_same( $fixture, array_values( $form['lunara_essay_modules'] ), 'The box shows every stored module with its values, in order.' );
+lunara_box_same( $form['lunara_essay_modules'], $form['lunara_essay_modules_copy'], 'Every control is printed with a hidden copy that posts the same value.' );
+lunara_box_same( '1', $form['lunara_essay_modules_copy_end'], 'The copies end with the marker that says the form is complete.' );
 $before = lunara_essay_meta( 70 );
 lunara_essay_save( 70, $form );
 lunara_box_same( array(), lunara_box_writes(), 'An untouched essay save writes nothing.' );
@@ -235,6 +245,68 @@ $before = lunara_essay_meta( 76 );
 lunara_essay_save( 76, lunara_essay_form( 76 ) );
 lunara_box_same( array(), lunara_box_writes(), 'A line-ending difference alone is not a change.' );
 lunara_box_same( $before, lunara_essay_meta( 76 ), 'The essay stored with plain line feeds is left as it was.' );
+
+// Text stored with two leading line breaks, and a one-line value stored
+// with an entity, do not come back from a browser byte for byte. An
+// untouched save still writes nothing.
+$GLOBALS['lunara_box_test']['post_types'][77] = 'post';
+$GLOBALS['lunara_box_test']['meta'][77]       = array(
+	'essay_modules'               => array( 'prose', 'pullquote', 'video_spread' ),
+	'essay_modules_0_text'        => "\n\n<p>Starts after a blank line.</p>",
+	'essay_modules_1_quote'       => "\r\n\r\nQuote after two line breaks.",
+	'essay_modules_1_attribution' => 'Tom &amp; Jerry',
+	'essay_modules_2_video'       => 'https://example.test/watch?v=1',
+	'essay_modules_2_note'        => 'It&#8217;s a note',
+);
+$odd_form = lunara_essay_form( 77 );
+lunara_box_same( "\r\n<p>Starts after a blank line.</p>", $odd_form['lunara_essay_modules'][0]['text'], 'A browser posts one leading line break fewer.' );
+lunara_box_same( 'Tom & Jerry', $odd_form['lunara_essay_modules'][1]['attribution'], 'A browser posts a stored entity back decoded.' );
+$odd_before = lunara_essay_meta( 77 );
+lunara_essay_save( 77, $odd_form );
+lunara_box_same( array(), lunara_box_writes(), 'An untouched essay with leading line breaks and entities writes nothing.' );
+lunara_box_same( $odd_before, lunara_essay_meta( 77 ), 'Its stored text is left as it was.' );
+
+// Editing one module leaves those values in the other modules as stored.
+$odd_form['lunara_essay_modules'][2]['video'] = 'https://example.test/watch?v=2';
+lunara_essay_save( 77, $odd_form );
+$odd_before['essay_modules_2_video'] = 'https://example.test/watch?v=2';
+$odd_before['_essay_modules']        = Lunara_Essays::FIELD_KEY;
+lunara_box_same( $odd_before, lunara_essay_meta( 77 ), 'An edit of one address keeps the leading line breaks and the entities beside it, byte for byte.' );
+
+// A form that was loaded before another writer changed the essay. The
+// editor updates the older form without touching the box. Nothing goes back.
+$stale_form                                        = lunara_essay_form( 77 );
+$GLOBALS['lunara_box_test']['meta'][77]['essay_modules']        = array( 'prose', 'pullquote', 'video_spread', 'prose' );
+$GLOBALS['lunara_box_test']['meta'][77]['essay_modules_0_text'] = 'Rewritten by another writer.';
+$GLOBALS['lunara_box_test']['meta'][77]['essay_modules_3_text'] = 'Added by another writer.';
+$newer = lunara_essay_meta( 77 );
+lunara_essay_save( 77, $stale_form );
+lunara_box_same( array(), lunara_box_writes(), 'An untouched older form writes nothing.' );
+lunara_box_same( $newer, lunara_essay_meta( 77 ), 'The essay another writer stored after the form was loaded is still there.' );
+
+// A module the script added, with nothing typed in it, is not an edit.
+$stale_form['lunara_essay_modules']['n4'] = array( 'layout' => 'inset_frame', 'image' => '', 'caption' => '', 'side' => 'left' );
+lunara_essay_save( 77, $stale_form );
+lunara_box_same( array(), lunara_box_writes(), 'An added module with no content writes nothing.' );
+
+// A real edit in the older form is saved. The stored essay is no longer the
+// one the box printed, so the other values are taken as posted and cleaned.
+$stale_form['lunara_essay_modules'][1]['quote'] = 'A new quote.';
+lunara_essay_save( 77, $stale_form );
+lunara_box_same( 'A new quote.', get_post_meta( 77, 'essay_modules_1_quote' ), 'An edit made in the older form is saved.' );
+lunara_box_same( array( 'prose', 'pullquote', 'video_spread' ), get_post_meta( 77, 'essay_modules' ), 'The essay is then the one the editor saw and edited.' );
+
+// A form that is not complete saves nothing. The copies and their end
+// marker are the last thing the box prints.
+$odd_before = lunara_essay_meta( 77 );
+$cut    = lunara_essay_form( 77 );
+unset( $cut['lunara_essay_modules_copy_end'], $cut['lunara_essay_modules'] );
+lunara_essay_save( 77, $cut );
+$cut = lunara_essay_form( 77 );
+unset( $cut['lunara_essay_modules_copy'], $cut['lunara_essay_modules_copy_end'], $cut['lunara_essay_modules'][1] );
+lunara_essay_save( 77, $cut );
+lunara_box_same( array(), lunara_box_writes(), 'A form without the copies writes nothing.' );
+lunara_box_same( $odd_before, lunara_essay_meta( 77 ), 'A form that is not complete leaves the essay as it was.' );
 
 // 5. Round trip through the box: reorder, edit, remove and add.
 $modules = array_values( $form['lunara_essay_modules'] );
