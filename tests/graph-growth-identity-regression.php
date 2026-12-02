@@ -71,6 +71,10 @@ $GLOBALS['lunara_graph_test'] = array(
 	'rollback_failures'                 => array(),
 );
 
+// Tripwire: graph growth must work with no field plugin, so none may be called.
+function get_field() { throw new LogicException( 'get_field() was called.' ); }
+function update_field() { throw new LogicException( 'update_field() was called.' ); }
+
 function apply_filters( $hook, $value ) {
 	return $value;
 }

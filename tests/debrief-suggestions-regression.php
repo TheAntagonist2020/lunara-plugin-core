@@ -203,6 +203,8 @@ function lunara_suggestion_forbidden_write( $operation ) {
 function update_post_meta() { return lunara_suggestion_forbidden_write( __FUNCTION__ ); }
 function add_post_meta() { return lunara_suggestion_forbidden_write( __FUNCTION__ ); }
 function delete_post_meta() { return lunara_suggestion_forbidden_write( __FUNCTION__ ); }
+// Tripwire: the service must read plain post meta, never a field plugin.
+function get_field() { throw new LogicException( 'get_field() was called.' ); }
 function update_field() { return lunara_suggestion_forbidden_write( __FUNCTION__ ); }
 function delete_field() { return lunara_suggestion_forbidden_write( __FUNCTION__ ); }
 function wp_insert_post() { return lunara_suggestion_forbidden_write( __FUNCTION__ ); }

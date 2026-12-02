@@ -308,6 +308,11 @@ function update_post_meta() {
     throw new RuntimeException( 'The read-only migration service attempted update_post_meta().' );
 }
 
+// Tripwire: the service must read plain post meta, never a field plugin.
+function get_field() {
+    throw new RuntimeException( 'The read-only migration service attempted get_field().' );
+}
+
 function update_field() {
     $GLOBALS['lunara_migration_test']['write_calls']++;
     throw new RuntimeException( 'The read-only migration service attempted update_field().' );
