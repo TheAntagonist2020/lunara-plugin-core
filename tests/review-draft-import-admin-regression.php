@@ -204,10 +204,9 @@ function update_post_meta( $post_id, $key, $value ) {
     return true;
 }
 
-// Tripwire: the importer must work with no field plugin, so none may be called.
-function get_field() { throw new LogicException( 'get_field() was called.' ); }
-function update_field() { throw new LogicException( 'update_field() was called.' ); }
-function acf_add_local_field_group() { throw new LogicException( 'acf_add_local_field_group() was called.' ); }
+// Field-plugin tripwire. CI runs this test twice: with the functions defined
+// to throw, and with LUNARA_FIELD_PLUGIN=absent, where none of them exists.
+require __DIR__ . '/field-plugin-tripwire-fixture.php';
 
 function get_posts( $args ) {
     $value = isset( $args['meta_query'][1]['value'] ) ? $args['meta_query'][1]['value'] : '';

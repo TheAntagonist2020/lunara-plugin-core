@@ -126,6 +126,19 @@ jobs:
           php tests/review-artwork-backfill-regression.php
           php tests/site-studio-bridge-regression.php
 
+      # The same tests with no field-plugin function defined at all, as on
+      # the live site. The default runs above define them as tripwires.
+      - name: Field plugin absent
+        run: |
+          set -e
+          LUNARA_FIELD_PLUGIN=absent php tests/entity-meta-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/debrief-studio-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/movie-import-admin-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/review-draft-import-admin-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/graph-growth-identity-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/review-image-studio-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/review-library-identity-regression.php
+
       - name: PHP syntax
         run: |
           set -e
