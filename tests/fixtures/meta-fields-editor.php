@@ -89,15 +89,18 @@ require dirname( __DIR__, 2 ) . '/includes/class-lunara-entity-admin.php';
 require dirname( __DIR__, 2 ) . '/includes/class-lunara-essays.php';
 Lunara_Entity_Meta::register();
 
-if ( 'save' === ( $argv[1] ?? '' ) ) {
-	// PHP builds $_POST from the body in the order the browser sent it.
-	parse_str( (string) stream_get_contents( STDIN ), $form );
-
+if ( 'save' === ( $argv[1] ?? '' ) || 'save-sequence' === ( $argv[1] ?? '' ) ) {
+	$input = (string) stream_get_contents( STDIN );
+	$bodies = 'save-sequence' === $argv[1] ? json_decode( $input, true, 512, JSON_THROW_ON_ERROR ) : array( $input );
 	$before = $GLOBALS['lunara_box_test']['meta'];
-	$_POST  = wp_slash( array_merge( $form, array( 'post_ID' => '20' ) ) );
-	Lunara_Entity_Admin::save( 20, lunara_box_post( 20 ) );
-	$_POST = wp_slash( array_merge( $form, array( 'post_ID' => '70' ) ) );
-	Lunara_Essays::save( 70, lunara_box_post( 70 ) );
+	foreach ( $bodies as $body ) {
+		// PHP builds $_POST from the body in the order the browser sent it.
+		parse_str( $body, $form );
+		$_POST = wp_slash( array_merge( $form, array( 'post_ID' => '20' ) ) );
+		Lunara_Entity_Admin::save( 20, lunara_box_post( 20 ) );
+		$_POST = wp_slash( array_merge( $form, array( 'post_ID' => '70' ) ) );
+		Lunara_Essays::save( 70, lunara_box_post( 70 ) );
+	}
 	$_POST = array();
 
 	echo json_encode(

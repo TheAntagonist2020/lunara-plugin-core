@@ -99,9 +99,10 @@ function wp_is_post_revision( $post_id ) { return in_array( $post_id, $GLOBALS['
 function wp_is_post_autosave( $post_id ) { unset( $post_id ); return false; }
 function register_post_meta( $post_type, $key, $args ) { $GLOBALS['lunara_box_test']['registered'][ $post_type ][ $key ] = $args; return true; }
 
-function get_post_meta( $post_id, $key, $single = true ) {
+function get_post_meta( $post_id, $key = '', $single = true ) {
 	unset( $single );
-	return $GLOBALS['lunara_box_test']['meta'][ $post_id ][ $key ] ?? '';
+	$meta = $GLOBALS['lunara_box_test']['meta'][ $post_id ] ?? array();
+	return '' === $key ? $meta : ( $meta[ $key ] ?? '' );
 }
 
 function update_post_meta( $post_id, $key, $value ) {

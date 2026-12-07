@@ -146,7 +146,7 @@ final class Lunara_Debrief_Studio {
 
         wp_nonce_field( self::NONCE_ACTION, self::NONCE_NAME );
 
-        echo '<div class="lunara-debrief-studio" data-lunara-debrief-studio data-review-id="' . esc_attr( $review_id ) . '">';
+        echo '<div class="lunara-debrief-studio" data-lunara-copy="' . esc_attr( self::COPY_NAME ) . '" data-lunara-debrief-studio data-review-id="' . esc_attr( $review_id ) . '">';
         foreach ( $sections as $section => $fields ) {
             if ( 'overview' === $section ) {
                 $title = __( 'Overview', 'lunara-core' );
@@ -535,7 +535,7 @@ final class Lunara_Debrief_Studio {
         }
 
         foreach ( self::sanitize_submission( $raw ) as $name => $value ) {
-            if ( ! Lunara_Form_Copy::is_untouched( $raw, $copies, $name ) ) {
+            if ( ! Lunara_Form_Copy::is_untouched( $raw, $copies, $name, self::COPY_NAME ) ) {
                 $changed[ $name ] = $value;
             }
         }

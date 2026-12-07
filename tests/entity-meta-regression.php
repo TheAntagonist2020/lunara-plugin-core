@@ -105,9 +105,10 @@ function current_user_can() { return $GLOBALS['lunara_entity_meta_test']['can_ed
 function get_post_type( $post_id ) { return $GLOBALS['lunara_entity_meta_test']['post_types'][ $post_id ] ?? ''; }
 function register_post_meta( $post_type, $key, $args ) { $GLOBALS['lunara_entity_meta_test']['registered'][ $post_type ][ $key ] = $args; return true; }
 
-function get_post_meta( $post_id, $key, $single = true ) {
+function get_post_meta( $post_id, $key = '', $single = true ) {
 	unset( $single );
-	return $GLOBALS['lunara_entity_meta_test']['meta'][ $post_id ][ $key ] ?? '';
+	$meta = $GLOBALS['lunara_entity_meta_test']['meta'][ $post_id ] ?? array();
+	return '' === $key ? $meta : ( $meta[ $key ] ?? '' );
 }
 
 // Like WordPress: strip slashes, run the registered sanitizer for this post
@@ -192,7 +193,7 @@ lunara_entity_meta_same(
 lunara_entity_meta_same(
 	array( array( 'provider_name' => 'Only Row', 'access_type' => '', 'url' => '' ) ),
 	Lunara_Entity_Meta::get_rows( 22, 'where_to_watch' ),
-	'A damaged count must be capped and must return only rows that hold data.'
+	'A damaged count must return only the rows that actually exist.'
 );
 lunara_entity_meta_same( array(), Lunara_Entity_Meta::get_rows( 23, 'where_to_watch' ), 'A Movie with no rows must return an empty list.' );
 lunara_entity_meta_same( array(), Lunara_Entity_Meta::get_rows( 20, 'runtime' ), 'get_rows() on a scalar field must return an empty list.' );

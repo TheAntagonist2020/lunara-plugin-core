@@ -34,6 +34,7 @@ const markup = document(boxes);
 
 // Hand the browser's form body to the real save handlers.
 const save = (body, env = process.env) => JSON.parse(execFileSync('php', [fixtureFile, 'save'], { encoding: 'utf8', input: body, env }));
+const saveSequence = bodies => JSON.parse(execFileSync('php', [fixtureFile, 'save-sequence'], { encoding: 'utf8', input: JSON.stringify(bodies) }));
 
 const movie = '#lunara_movie_fields';
 const essay = '#lunara_essay_builder';
@@ -165,6 +166,28 @@ const backdrop = movie + ' [data-name="backdrop_image"]';
             const stored = save(await body(page), oldShapes);
             equal(stored.where_to_watch[1].url, 'https://example.test/library-two', 'The edited link is stored');
             equal(stored.where_to_watch[0], { provider_name: ' Barnes &amp; Noble ', access_type: 'buy', url: 'www.example.test/bn' }, 'The row beside it keeps its stored entity, its spaces and its link with no scheme');
+        });
+
+        await run('A second save on the same page can restore the original values', {}, async page => {
+            const director = page.locator(directors + ' [data-lunara-picker-item] input[value="32"]');
+            const provider = page.locator(watch + ' tbody tr:first-child input[name$="[provider_name]"]');
+            const quote = page.locator(essay + ' [data-layout="pullquote"] textarea[name$="[quote]"]');
+            await director.uncheck();
+            await provider.fill('Temporary provider');
+            await quote.fill('Temporary quote');
+            const first = await body(page);
+            const interim = save(first);
+            equal(interim.directors, ['31'], 'The first save removes one director');
+            equal(interim.where_to_watch[0].provider_name, 'Temporary provider', 'The first save changes the provider');
+            equal(interim.modules[1].quote, 'Temporary quote', 'The first save changes the quote');
+
+            await director.check();
+            await provider.fill('Criterion Channel');
+            await quote.fill('Stored quote');
+            const restored = saveSequence([first, await body(page)]);
+            equal(restored.directors, ['32', '31'], 'The second save stores the restored director in the original order');
+            equal(restored.where_to_watch[0].provider_name, 'Criterion Channel', 'The second save stores the restored provider');
+            equal(restored.modules[1].quote, 'Stored quote', 'The second save stores the restored quote');
         });
 
         await run('The provider table adds, moves and removes rows', {}, async page => {

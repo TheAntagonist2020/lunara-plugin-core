@@ -31,7 +31,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 final class Lunara_Entity_Meta {
 
-    /** A stored count above this is treated as damaged data. */
+    /** Maximum number of rows the native editor and row writer accept. */
     const MAX_ROWS = 100;
 
     /** Register the schema with WordPress, and the query normaliser. */
@@ -241,7 +241,7 @@ final class Lunara_Entity_Meta {
                 if ( is_array( $value ) ) {
                     return self::sanitize_rows( $value, $definition );
                 }
-                return (string) min( self::MAX_ROWS, abs( (int) $value ) );
+                return (string) self::stored_count( $value );
         }
 
         return is_scalar( $value ) ? sanitize_text_field( (string) $value ) : '';
@@ -426,9 +426,6 @@ final class Lunara_Entity_Meta {
             if ( '' !== trim( implode( '', $clean_row ) ) ) {
                 $clean[] = $clean_row;
             }
-            if ( count( $clean ) >= self::MAX_ROWS ) {
-                break;
-            }
         }
 
         return $clean;
@@ -554,6 +551,11 @@ final class Lunara_Entity_Meta {
         }
 
         return self::read_rows( (int) $post_id, $name, $definition );
+    }
+
+    /** Whether the existing table is too large for the native editor to replace. */
+    public static function has_oversized_rows( $post_id, $name ) {
+        return self::stored_count( get_post_meta( $post_id, $name, true ) ) > self::MAX_ROWS;
     }
 
     /**
@@ -811,13 +813,14 @@ final class Lunara_Entity_Meta {
         $rows = array();
 
         if ( is_array( $raw ) ) {
-            foreach ( $raw as $row ) {
-                if ( is_array( $row ) && count( $rows ) < self::MAX_ROWS ) {
-                    $rows[] = $row;
-                }
-            }
+            $rows = array_filter( $raw, 'is_array' );
         } else {
-            for ( $index = 0; $index < self::stored_count( $raw ); $index++ ) {
+            $count   = self::stored_count( $raw );
+            $indices = $count ? range( 0, min( $count, self::MAX_ROWS ) - 1 ) : array();
+            if ( $count > self::MAX_ROWS ) {
+                $indices = self::existing_row_indices( $post_id, $name, $count );
+            }
+            foreach ( $indices as $index ) {
                 $row = array();
                 foreach ( array_keys( $definition['sub_fields'] ) as $sub ) {
                     $row[ $sub ] = get_post_meta( $post_id, $name . '_' . $index . '_' . $sub, true );
@@ -842,6 +845,19 @@ final class Lunara_Entity_Meta {
         return $read;
     }
 
+    /** Find the real rows of a large legacy table without iterating a corrupt count. */
+    private static function existing_row_indices( $post_id, $name, $count ) {
+        $pattern = '/^' . preg_quote( $name, '/' ) . '_([0-9]+)_/';
+        $indices = array();
+        foreach ( array_keys( (array) get_post_meta( $post_id ) ) as $key ) {
+            if ( preg_match( $pattern, $key, $match ) && (int) $match[1] < $count ) {
+                $indices[ (int) $match[1] ] = true;
+            }
+        }
+        ksort( $indices, SORT_NUMERIC );
+        return array_keys( $indices );
+    }
+
     /**
      * Write rows as a count plus one meta row per cell.
      *
@@ -852,8 +868,14 @@ final class Lunara_Entity_Meta {
      * @return bool
      */
     private static function write_rows( $post_id, $name, $definition, $rows ) {
-        $clean     = self::sanitize_rows( $rows, $definition, self::read_rows( $post_id, $name, $definition ) );
         $previous  = get_post_meta( $post_id, $name, true );
+        if ( self::stored_count( $previous ) > self::MAX_ROWS ) {
+            return false;
+        }
+        $clean = self::sanitize_rows( $rows, $definition, self::read_rows( $post_id, $name, $definition ) );
+        if ( count( $clean ) > self::MAX_ROWS ) {
+            return false;
+        }
         $old_count = is_array( $previous ) ? 0 : self::stored_count( $previous );
         $subs      = array_keys( $definition['sub_fields'] );
 
@@ -900,17 +922,20 @@ final class Lunara_Entity_Meta {
     }
 
     /**
-     * Turn a stored parent value into a safe row count.
+     * Read the count from either stored shape.
      *
      * @param mixed $raw Stored parent value.
      * @return int
      */
     private static function stored_count( $raw ) {
+        if ( is_array( $raw ) ) {
+            return count( $raw );
+        }
         if ( ! is_scalar( $raw ) || ! is_numeric( $raw ) ) {
             return 0;
         }
 
-        return min( self::MAX_ROWS, max( 0, (int) $raw ) );
+        return max( 0, (int) $raw );
     }
 
     /**

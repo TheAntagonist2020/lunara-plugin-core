@@ -448,7 +448,7 @@ final class Lunara_Essays {
 
         wp_nonce_field( self::NONCE_ACTION, self::NONCE_NAME );
 
-        echo '<div class="lunara-meta-fields lunara-essay-builder" data-lunara-rows data-next-index="' . esc_attr( count( $modules ) ) . '" data-max="' . esc_attr( self::MAX_MODULES ) . '">';
+        echo '<div class="lunara-meta-fields lunara-essay-builder" data-lunara-copy="' . esc_attr( self::COPY_NAME ) . '" data-lunara-copy-list="modules" data-lunara-rows data-next-index="' . esc_attr( count( $modules ) ) . '" data-max="' . esc_attr( self::MAX_MODULES ) . '">';
         echo '<p class="description">' . esc_html__( 'Modules print after the main text, in this order. They show on the site only. Use Preview to see them.', 'lunara-core' ) . '</p>';
         echo '<ol class="lunara-essay-modules" data-lunara-rows-body data-lunara-sortable>';
         foreach ( $modules as $index => $module ) {
@@ -602,7 +602,7 @@ final class Lunara_Essays {
         $raw = isset( $_POST[ self::FIELD_NAME ] ) && is_array( $_POST[ self::FIELD_NAME ] )
             ? wp_unslash( $_POST[ self::FIELD_NAME ] )
             : array();
-        if ( self::filled_modules( $raw ) === self::filled_modules( $copies ) ) {
+        if ( self::filled_modules( $raw ) === self::filled_modules( $copies ) && ! Lunara_Form_Copy::was_edited( self::COPY_NAME, 'modules' ) ) {
             return;
         }
 

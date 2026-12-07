@@ -209,7 +209,7 @@ final class Lunara_Entity_Admin {
 
         wp_nonce_field( self::NONCE_ACTION, self::NONCE_NAME );
 
-        echo '<div class="lunara-meta-fields lunara-meta-fields-' . esc_attr( $post_type ) . '" data-lunara-meta-fields data-post-id="' . esc_attr( $post_id ) . '">';
+        echo '<div class="lunara-meta-fields lunara-meta-fields-' . esc_attr( $post_type ) . '" data-lunara-copy="' . esc_attr( self::COPY_NAME ) . '" data-lunara-meta-fields data-post-id="' . esc_attr( $post_id ) . '">';
         foreach ( $schema[ $post_type ] as $name => $definition ) {
             self::render_field( $post_id, $name, $definition );
         }
@@ -252,13 +252,14 @@ final class Lunara_Entity_Admin {
      * @param array<string,mixed> $definition Field definition.
      */
     private static function render_field( $post_id, $name, $definition ) {
-        $type  = (string) $definition['type'];
-        $id    = 'lunara-entity-' . $name;
-        $input = self::FIELD_NAME . '[' . $name . ']';
-        $copy  = self::COPY_NAME . '[' . $name . ']';
-        $value = $post_id ? Lunara_Entity_Meta::read_typed( $post_id, $name, $definition ) : self::blank_value( $definition );
-        $label = (string) $definition['label'];
-        $help  = self::help();
+        $type        = (string) $definition['type'];
+        $id          = 'lunara-entity-' . $name;
+        $input       = self::FIELD_NAME . '[' . $name . ']';
+        $copy        = self::COPY_NAME . '[' . $name . ']';
+        $large_table = 'rows' === $type && $post_id && Lunara_Entity_Meta::has_oversized_rows( $post_id, $name );
+        $value       = $post_id && ! $large_table ? Lunara_Entity_Meta::read_typed( $post_id, $name, $definition ) : self::blank_value( $definition );
+        $label       = (string) $definition['label'];
+        $help        = self::help();
 
         echo '<div class="lunara-meta-field lunara-meta-field-' . esc_attr( $type ) . '" data-name="' . esc_attr( $name ) . '">';
 
@@ -282,14 +283,18 @@ final class Lunara_Entity_Admin {
             echo '<label class="lunara-meta-check" for="' . esc_attr( $id ) . '"><input type="checkbox" id="' . esc_attr( $id ) . '" name="' . esc_attr( $input ) . '" value="1"' . ( $value ? ' checked' : '' ) . ' autocomplete="off"> ' . esc_html( $label ) . '</label>';
             Lunara_Form_Copy::checkbox( $copy, '1', (bool) $value );
         } elseif ( 'rows' === $type ) {
-            self::render_rows( $id, $input, $copy, $label, $definition, is_array( $value ) ? $value : array() );
-            Lunara_Form_Copy::printed( self::PRINTED_NAME . '[' . $name . ']', is_array( $value ) ? array_values( $value ) : array() );
+            if ( $large_table ) {
+                echo '<p><strong>' . esc_html( $label ) . '</strong></p><p class="description">' . esc_html( self::large_table_message() ) . '</p>';
+            } else {
+                self::render_rows( $id, $input, $copy, $label, $definition, is_array( $value ) ? $value : array() );
+                Lunara_Form_Copy::printed( self::PRINTED_NAME . '[' . $name . ']', is_array( $value ) ? array_values( $value ) : array() );
+            }
         } else {
             echo '<label class="lunara-meta-label" for="' . esc_attr( $id ) . '">' . esc_html( $label ) . '</label>';
             self::render_scalar_input( $id, $input, $copy, $type, $value );
         }
 
-        if ( isset( $help[ $name ] ) ) {
+        if ( ! $large_table && isset( $help[ $name ] ) ) {
             echo '<p class="description">' . esc_html( $help[ $name ] ) . '</p>';
         }
         echo '</div>';
@@ -731,8 +736,11 @@ final class Lunara_Entity_Admin {
         if ( 'rows' === $type ) {
             $rows = self::filled_rows( isset( $raw[ $name ] ) ? $raw[ $name ] : null );
             $copy = isset( $copies[ $name ] ) ? $copies[ $name ] : null;
-            if ( self::filled_rows( $copy ) === $rows ) {
+            if ( self::filled_rows( $copy ) === $rows && ! Lunara_Form_Copy::was_edited( self::COPY_NAME, $name ) ) {
                 return '';
+            }
+            if ( Lunara_Entity_Meta::has_oversized_rows( $post_id, $name ) ) {
+                return self::large_table_message();
             }
 
             // The table was edited. While the stored table is still the one
@@ -746,7 +754,7 @@ final class Lunara_Entity_Admin {
         }
 
         // The control came back as its copy did. It was not edited.
-        if ( Lunara_Form_Copy::is_untouched( $raw, $copies, $name ) ) {
+        if ( Lunara_Form_Copy::is_untouched( $raw, $copies, $name, self::COPY_NAME ) ) {
             return '';
         }
 
@@ -825,6 +833,10 @@ final class Lunara_Entity_Admin {
         }
 
         return $filled;
+    }
+
+    private static function large_table_message() {
+        return __( 'This table exceeds the editor row limit. All saved rows are preserved.', 'lunara-core' );
     }
 
     /**

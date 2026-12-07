@@ -750,6 +750,27 @@ try {
 $_POST = array();
 lunara_box_true( $refused, 'A search with a bad nonce is refused before anything runs.' );
 
+// A legacy table above the form limit stays readable and cannot be truncated.
+$large_movie = 119;
+$legacy_count = Lunara_Entity_Meta::MAX_ROWS + 2;
+$GLOBALS['lunara_box_test']['post_types'][ $large_movie ] = 'movie';
+$legacy = array( 'where_to_watch' => (string) $legacy_count );
+for ( $index = $legacy_count - 1; $index >= 0; $index-- ) {
+	$legacy[ 'where_to_watch_' . $index . '_provider_name' ] = 'Provider ' . $index;
+	$legacy[ '_where_to_watch_' . $index . '_provider_name' ] = 'field_lunara_movie_wtw_provider';
+}
+$GLOBALS['lunara_box_test']['meta'][ $large_movie ] = $legacy;
+$legacy_rows = Lunara_Entity_Meta::get_rows( $large_movie, 'where_to_watch' );
+lunara_box_same( $legacy_count, count( $legacy_rows ), 'The historical table is readable beyond the editor row limit.' );
+lunara_box_same( 'Provider ' . ( $legacy_count - 1 ), $legacy_rows[ $legacy_count - 1 ]['provider_name'], 'The last legacy row is preserved in order.' );
+$large_form = lunara_entity_admin_form( $large_movie );
+lunara_box_true( ! isset( $large_form['lunara_entity']['where_to_watch'] ), 'The form may not submit an incomplete legacy table.' );
+$large_form['lunara_entity']['where_to_watch'] = array( array( 'provider_name' => 'A truncated form' ) );
+lunara_entity_admin_save( $large_movie, $large_form );
+lunara_box_same( $legacy, lunara_entity_admin_meta( $large_movie ), 'A stale form cannot replace the historical table or delete field references.' );
+lunara_box_true( ! Lunara_Entity_Meta::set_rows( $large_movie, 'where_to_watch', array() ), 'An explicit row writer also refuses to drop a legacy tail.' );
+lunara_box_same( $legacy, lunara_entity_admin_meta( $large_movie ), 'The rejected writer left the original count, values and references intact.' );
+
 // 14. An autosave changes nothing. Checked last: the constant cannot be removed.
 define( 'DOING_AUTOSAVE', true );
 $before = lunara_entity_admin_meta( 20 );

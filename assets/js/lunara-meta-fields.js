@@ -32,6 +32,38 @@
         }
     }
 
+    function markEdited(event) {
+        var box = closest(event, '[data-lunara-copy]');
+        if (!box) {
+            return;
+        }
+        var node = event.target;
+        var name = node.name || '';
+        var rowChange = node.matches('[data-lunara-rows-body], [data-lunara-picker-list]');
+        var field;
+        var key;
+        var marker;
+
+        if ((!name && !rowChange) || node.closest('.lunara-form-copy')) {
+            return;
+        }
+        field = node.closest('[data-name]');
+        key = box.getAttribute('data-lunara-copy-list') || (field ? field.getAttribute('data-name') : name);
+        if (!/^[a-z0-9_]+$/.test(key) || box.querySelector('[data-lunara-edited="' + key + '"]')) {
+            return;
+        }
+
+        marker = document.createElement('input');
+        marker.type = 'hidden';
+        marker.name = box.getAttribute('data-lunara-copy') + '_edited[' + key + ']';
+        marker.value = '1';
+        marker.setAttribute('data-lunara-edited', key);
+        box.appendChild(marker);
+    }
+
+    document.addEventListener('input', markEdited);
+    document.addEventListener('change', markEdited);
+
     /* Rows: a where-to-watch table, a picker list, the essay modules. */
 
     function rowsOf(body) {

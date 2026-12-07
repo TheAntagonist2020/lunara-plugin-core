@@ -22,7 +22,8 @@ in the database. Nothing is migrated and nothing is renamed.
   `get_rows( $movie_id, 'where_to_watch' )` returns rows with `provider_name`,
   `access_type` and `url`, from the stored row shape (a count plus
   `where_to_watch_{i}_{sub}`) or from a plain array. `set_rows()` writes the
-  row shape. Relationship IDs are stored as strings, the shape the theme's
+  row shape. Older tables over the native editor limit of 100 rows remain
+  readable in full and are read-only in the editor. Relationship IDs are stored as strings, the shape the theme's
   filmography query matches. A new URL must start with `https://` or
   `http://`. `get_rows()` returns each cell as it is stored, so the caller
   escapes it: `esc_html()` for text and `esc_url()` for a link. A stored link
@@ -54,8 +55,9 @@ in the database. Nothing is migrated and nothing is renamed.
 One rule tells an edited control from an untouched one. Each box prints every
 control twice: the control the editor sees, and a hidden copy under a second
 name that nothing touches (`Lunara_Form_Copy`). The copy is the same kind of
-control with the same content, so a browser treats both the same way. A
-control that comes back as its copy did was not edited.
+control with the same content, so a browser treats both the same way. The
+editor remembers interactions with each control so it can save a return to
+the original value after an earlier save on the same page.
 
 - A control that was not edited is not cleaned, not checked and not written.
   An older value that today's rules would refuse stays as it is and raises no

@@ -7,11 +7,10 @@
  * of control with the same content, so a browser treats both the same way.
  * The two post the same value until the editor changes the visible one.
  *
- * A save handler compares the two posted values. When they are equal, the
- * control was not edited and its field is left exactly as it is stored,
- * whatever is stored by then. No rule about how a browser changes a value
- * is needed, and a form that was loaded before another writer changed the
- * post cannot put the older values back.
+ * A save handler compares the two posted values. An equal pair normally
+ * leaves the stored field alone. The editor also marks controls it changes,
+ * so setting a control back to its original value after an earlier save on
+ * the same page still records the edit.
  *
  * In a list the editor did change, a cell that came back as its copy did
  * keeps the stored value it was printed from. See printed().
@@ -192,7 +191,7 @@ final class Lunara_Form_Copy {
     }
 
     /**
-     * Whether a control came back as its copy did. Then it was not edited.
+     * Whether a control came back as its copy did and has no recorded edit.
      *
      * A control that posted nothing, such as an empty list of tick boxes,
      * is the same as a copy that posted nothing.
@@ -200,12 +199,22 @@ final class Lunara_Form_Copy {
      * @param array<int|string,mixed> $posted Unslashed posted values of the box.
      * @param array<int|string,mixed> $copies Copies from posted().
      * @param int|string              $key    Field name.
+     * @param string                  $copy_name Name of the box's copies.
      * @return bool
      */
-    public static function is_untouched( $posted, $copies, $key ) {
+    public static function is_untouched( $posted, $copies, $key, $copy_name ) {
+        if ( self::was_edited( $copy_name, $key ) ) {
+            return false;
+        }
         $value = is_array( $posted ) && array_key_exists( $key, $posted ) ? $posted[ $key ] : null;
         $copy  = is_array( $copies ) && array_key_exists( $key, $copies ) ? $copies[ $key ] : null;
 
         return $value === $copy;
+    }
+
+    /** Whether the editor interacted with this control since the form was drawn. */
+    public static function was_edited( $copy_name, $key ) {
+        $marker = $copy_name . '_edited';
+        return isset( $_POST[ $marker ][ $key ] ) && '1' === $_POST[ $marker ][ $key ];
     }
 }

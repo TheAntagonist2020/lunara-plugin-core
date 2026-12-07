@@ -455,6 +455,7 @@ final class Lunara_Core {
             .lunara-meta-row .lunara-meta-field { flex: 1; }
         </style>
 
+        <div data-lunara-copy="<?php echo esc_attr( Lunara_Form_Copy::REVIEW_CONTROLS ); ?>">
         <div class="lunara-meta-row">
             <div class="lunara-meta-field">
                 <label for="lunara_score"><?php esc_html_e( 'Score (0-5, use .5 for half stars)', 'lunara-core' ); ?></label>
@@ -564,6 +565,7 @@ final class Lunara_Core {
             </div>
         </div>
         <?php
+        echo '</div>';
         Lunara_Form_Copy::flush( Lunara_Form_Copy::REVIEW_CONTROLS );
     }
 
@@ -612,7 +614,7 @@ final class Lunara_Core {
             }
         }
         foreach ( array( 'lunara_score', 'lunara_year', 'lunara_imdb_title_id', 'lunara_where', 'lunara_theme_echo', 'lunara_counter_program' ) as $field ) {
-            if ( null !== $copies && isset( $posted[ $field ] ) && ! Lunara_Form_Copy::is_untouched( $posted, $copies, $field ) ) {
+            if ( null !== $copies && isset( $posted[ $field ] ) && ! Lunara_Form_Copy::is_untouched( $posted, $copies, $field, Lunara_Form_Copy::REVIEW_CONTROLS ) ) {
                 Lunara_Review_Metadata::write( $post_id, '_' . $field, $posted[ $field ] );
             }
         }
@@ -646,7 +648,7 @@ final class Lunara_Core {
 
         if ( isset( $posted['lunara_career_context'] ) ) {
             if ( null !== $copies
-                && ! Lunara_Form_Copy::is_untouched( $posted, $copies, 'lunara_career_context' )
+                && ! Lunara_Form_Copy::is_untouched( $posted, $copies, 'lunara_career_context', Lunara_Form_Copy::REVIEW_CONTROLS )
                 && Lunara_Review_Metadata::write( $post_id, '_lunara_career_context', sanitize_text_field( $posted['lunara_career_context'] ) )
             ) {
                 delete_post_meta( $post_id, '_lunara_craft_mirror' );
@@ -682,6 +684,7 @@ final class Lunara_Core {
         $runtime  = get_post_meta( $post->ID, '_lunara_runtime', true );
         $studio   = get_post_meta( $post->ID, '_lunara_studio', true );
         ?>
+        <div data-lunara-copy="<?php echo esc_attr( Lunara_Form_Copy::REVIEW_DETAILS ); ?>">
         <p><label for="lunara_director"><strong><?php esc_html_e( 'Director', 'lunara-core' ); ?></strong></label><br>
         <input type="text" name="lunara_director" id="lunara_director" value="<?php echo esc_attr( $director ); ?>" style="width:100%;" autocomplete="off"></p>
 
@@ -690,6 +693,7 @@ final class Lunara_Core {
 
         <p><label for="lunara_studio"><strong><?php esc_html_e( 'Studio / Distributor', 'lunara-core' ); ?></strong></label><br>
         <input type="text" name="lunara_studio" id="lunara_studio" value="<?php echo esc_attr( $studio ); ?>" style="width:100%;" autocomplete="off"></p>
+        </div>
         <?php
         // A hidden copy of each control above. See Lunara_Form_Copy.
         Lunara_Form_Copy::input( Lunara_Form_Copy::REVIEW_DETAILS . '[lunara_director]', is_scalar( $director ) ? (string) $director : '' );
@@ -736,7 +740,7 @@ final class Lunara_Core {
 
         foreach ( array( 'lunara_director', 'lunara_runtime', 'lunara_studio' ) as $field ) {
             $posted = isset( $_POST[ $field ] ) && is_scalar( $_POST[ $field ] ) ? array( $field => wp_unslash( $_POST[ $field ] ) ) : array();
-            if ( ! empty( $posted ) && ! Lunara_Form_Copy::is_untouched( $posted, $copies, $field ) ) {
+            if ( ! empty( $posted ) && ! Lunara_Form_Copy::is_untouched( $posted, $copies, $field, Lunara_Form_Copy::REVIEW_DETAILS ) ) {
                 update_post_meta( $post_id, '_' . $field, wp_slash( sanitize_text_field( $posted[ $field ] ) ) );
             }
         }
