@@ -9,6 +9,8 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+require_once __DIR__ . '/class-lunara-review-metadata.php';
+
 /**
  * Build local-data-only candidate reports without changing Review content.
  */
@@ -207,7 +209,7 @@ final class Lunara_Debrief_Suggestions {
      */
     private static function source_resolution( $review_id ) {
         $raw_imdb = function_exists( 'get_post_meta' )
-            ? get_post_meta( $review_id, '_lunara_imdb_title_id', true )
+            ? Lunara_Review_Metadata::read( $review_id, '_lunara_imdb_title_id' )
             : '';
         $imdb_id  = Lunara_Debrief_Contract::normalize_imdb_title_id( $raw_imdb );
         $fallback = Lunara_Debrief_Contract::empty_film_reference();
@@ -548,7 +550,8 @@ final class Lunara_Debrief_Suggestions {
     }
 
     /**
-     * Normalize one ACF relationship field to ordered positive IDs.
+     * Normalize one relationship row to ordered positive IDs. String IDs
+     * and integer IDs both read.
      *
      * @param int    $post_id Post ID.
      * @param string $meta_key Meta key.

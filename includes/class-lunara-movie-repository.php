@@ -76,7 +76,7 @@ final class Lunara_Movie_Repository {
     /**
      * Find every Movie claiming an IMDb identity, regardless of post status.
      *
-     * Both the canonical ACF key and the historic entity-id fallback are
+     * Both the canonical meta key and the historic entity-id fallback are
      * queried in one OR clause. Matching IDs are de-duplicated and sorted.
      *
      * @param mixed $imdb_id IMDb title identity.

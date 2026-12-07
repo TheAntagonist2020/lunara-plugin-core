@@ -29,14 +29,16 @@ lunara_review_workspace_assert( false !== strpos( $workspace, 'data-lunara-revie
 lunara_review_workspace_assert( false === strpos( $workspace, 'remove_meta_box' ), 'Workspace must not unregister or replace existing save surfaces.' );
 lunara_review_workspace_assert( false === strpos( $workspace, 'save_post_review' ), 'Workspace must not introduce a competing persistence path.' );
 
-foreach ( array( '#lunara_review_draft_import', '#lunara_debrief_meta', '#lunara_review_details_meta', '#acf-group_lunara_review_trinity', '#lunara-review-image-studio' ) as $selector ) {
+// The Debrief section is checked in the browser, against the real Studio box
+// (tests/debrief-studio-browser.js).
+foreach ( array( '#lunara_review_draft_import', '#lunara_debrief_meta', '#lunara_review_details_meta', '#lunara-review-image-studio' ) as $selector ) {
 	lunara_review_workspace_assert( false !== strpos( $script, $selector ), "Workspace must recognize {$selector}." );
 }
 
 lunara_review_workspace_assert( false !== strpos( $script, 'appendChild( box )' ), 'Workspace must move the existing boxes rather than clone their inputs.' );
 lunara_review_workspace_assert( false !== strpos( $script, "classList.remove( 'hide-if-js' )" ), 'Workspace must recover Lunara panels hidden by an older Screen Options preference.' );
 lunara_review_workspace_assert( false !== strpos( $script, "addEventListener( 'invalid'" ), 'Workspace must reveal a pane containing an invalid field.' );
-lunara_review_workspace_assert( false !== strpos( $script, 'MutationObserver' ), 'Workspace must reveal asynchronous ACF validation errors.' );
+lunara_review_workspace_assert( false !== strpos( $script, 'MutationObserver' ), 'Workspace must reveal a field that is marked invalid after the page loads.' );
 lunara_review_workspace_assert( false !== strpos( $script, "event.key === 'ArrowRight'" ), 'Workspace tabs must support keyboard navigation.' );
 lunara_review_workspace_assert( false !== strpos( $script, 'sessionStorage' ), 'Workspace should remember the active section across a save reload.' );
 

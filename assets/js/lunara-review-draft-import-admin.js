@@ -55,6 +55,13 @@
         return text(field.value);
     }
 
+    // A control the Review form does not own is never posted with the Review.
+    // The Debrief Studio search box and the film importer's IMDb box are such
+    // controls: text typed there is not an unsaved edit of the Review.
+    function isDetachedControl(field, form) {
+        return Boolean(field) && 'form' in field && field.form !== form;
+    }
+
     function editorFields(root) {
         var form = document.getElementById('post');
         if (!form) {
@@ -66,6 +73,7 @@
                 var type = text(field.type).toLowerCase();
                 return !root.contains(field)
                     && !field.disabled
+                    && !isDetachedControl(field, form)
                     && ['button', 'submit', 'reset', 'file'].indexOf(type) === -1;
             }
         );
@@ -165,7 +173,7 @@
     function bindFormDirtyState(root) {
         var form = document.getElementById('post');
         var markDirty = function (event) {
-            if (!root.contains(event.target)) {
+            if (!root.contains(event.target) && !isDetachedControl(event.target, form)) {
                 root._lunaraFormDirty = true;
                 root._lunaraFormGeneration = Number(root._lunaraFormGeneration || 0) + 1;
             }
@@ -630,7 +638,8 @@
     }
 
     function renderLiveDebriefPreview(response) {
-        var container = document.querySelector('[data-key="field_lunara_review_debrief_preview"] .acf-input');
+        // The native Debrief Studio preview slot.
+        var container = document.querySelector('[data-key="field_lunara_review_debrief_preview"] [data-lunara-debrief-preview]');
         var richPreview = response && typeof response.debriefPreviewHtml === 'string'
             ? response.debriefPreviewHtml.trim()
             : '';

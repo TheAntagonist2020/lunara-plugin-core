@@ -14,6 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once __DIR__ . '/class-lunara-review-metadata.php';
+require_once __DIR__ . '/class-lunara-entity-meta.php';
 
 final class Lunara_Review_Image_Studio {
 
@@ -349,7 +350,7 @@ final class Lunara_Review_Image_Studio {
 			return self::$movie_cache[ $review_id ];
 		}
 
-		$imdb_id = trim( (string) get_post_meta( $review_id, '_lunara_imdb_title_id', true ) );
+		$imdb_id = trim( Lunara_Review_Metadata::read( $review_id, '_lunara_imdb_title_id' ) );
 		if ( ! preg_match( '/tt\d{5,12}/i', $imdb_id, $matches ) || ! function_exists( 'get_posts' ) ) {
 			self::$movie_cache[ $review_id ] = 0;
 			return self::$movie_cache[ $review_id ];
@@ -436,7 +437,7 @@ final class Lunara_Review_Image_Studio {
 				<p class="lunara-image-studio-warning"><?php echo esc_html( $provider_issue ); ?></p>
 			<?php endif; ?>
 
-			<?php if ( '' !== self::normalize_imdb_id( get_post_meta( $post->ID, '_lunara_imdb_title_id', true ) ) ) : ?>
+			<?php if ( '' !== self::normalize_imdb_id( Lunara_Review_Metadata::read( $post->ID, '_lunara_imdb_title_id' ) ) ) : ?>
 				<p><button type="button" class="button lunara-image-studio-retry" data-nonce="<?php echo esc_attr( wp_create_nonce( self::RETRY_ACTION . ':' . $post->ID ) ); ?>"><?php esc_html_e( 'Fetch movie artwork now', 'lunara-core' ); ?></button> <span class="lunara-image-studio-retry-status" role="status" aria-live="polite"></span></p>
 				<p class="description"><?php esc_html_e( 'Uses the saved IMDb ID. Your article and custom image choices stay as they are.', 'lunara-core' ); ?></p>
 			<?php endif; ?>
@@ -520,6 +521,11 @@ final class Lunara_Review_Image_Studio {
 		if ( ! $post || 'review' !== $post->post_type || ! current_user_can( 'edit_post', $post_id ) ) {
 			return;
 		}
+		// The form belongs to one Review. A save of any other Review in the
+		// same request, for example one made by code, must not take its values.
+		if ( ! isset( $_POST['post_ID'] ) || ! is_scalar( $_POST['post_ID'] ) || absint( wp_unslash( $_POST['post_ID'] ) ) !== absint( $post_id ) ) {
+			return;
+		}
 
 		$modes  = isset( $_POST['lunara_review_image_mode'] ) && is_array( $_POST['lunara_review_image_mode'] ) ? wp_unslash( $_POST['lunara_review_image_mode'] ) : array();
 		$ids    = isset( $_POST['lunara_review_image_id'] ) && is_array( $_POST['lunara_review_image_id'] ) ? wp_unslash( $_POST['lunara_review_image_id'] ) : array();
@@ -539,7 +545,7 @@ final class Lunara_Review_Image_Studio {
 
 			if ( $clear ) {
 				delete_post_meta( $post_id, self::ID_PREFIX . $slot . '_id' );
-				delete_post_meta( $post_id, $config['legacy_key'] );
+				self::write_legacy_url( $post_id, $config['legacy_key'], '' );
 				continue;
 			}
 
@@ -547,7 +553,7 @@ final class Lunara_Review_Image_Studio {
 				update_post_meta( $post_id, self::ID_PREFIX . $slot . '_id', $attachment_id );
 				$url = wp_get_attachment_image_url( $attachment_id, 'full' );
 				if ( $url ) {
-					update_post_meta( $post_id, $config['legacy_key'], esc_url_raw( $url ) );
+					self::write_legacy_url( $post_id, $config['legacy_key'], $url );
 				}
 			}
 		}
@@ -637,7 +643,7 @@ final class Lunara_Review_Image_Studio {
 
 		$url = wp_get_attachment_image_url( $attachment_id, 'full' );
 		if ( $url ) {
-			update_post_meta( $review_id, self::slots()[ $slot ]['legacy_key'], esc_url_raw( $url ) );
+			self::write_legacy_url( $review_id, self::slots()[ $slot ]['legacy_key'], $url );
 		}
 		self::redirect_after_import( $review_id, 'success' );
 	}
@@ -659,7 +665,7 @@ final class Lunara_Review_Image_Studio {
 			return;
 		}
 		if ( isset( $_POST['run_now'] ) && is_scalar( $_POST['run_now'] ) && '1' === (string) $_POST['run_now'] ) {
-			$imdb_id = self::normalize_imdb_id( get_post_meta( $review_id, '_lunara_imdb_title_id', true ) );
+			$imdb_id = self::normalize_imdb_id( Lunara_Review_Metadata::read( $review_id, '_lunara_imdb_title_id' ) );
 			if ( '' === $imdb_id ) {
 				wp_send_json_error( array( 'message' => __( 'Save a valid IMDb title ID before fetching artwork.', 'lunara-core' ) ), 400 );
 				return;
@@ -730,7 +736,7 @@ final class Lunara_Review_Image_Studio {
 			return false;
 		}
 
-		$imdb_id = self::normalize_imdb_id( get_post_meta( $review_id, '_lunara_imdb_title_id', true ) );
+		$imdb_id = self::normalize_imdb_id( Lunara_Review_Metadata::read( $review_id, '_lunara_imdb_title_id' ) );
 		if ( '' === $imdb_id ) {
 			return false;
 		}
@@ -781,7 +787,7 @@ final class Lunara_Review_Image_Studio {
 				'conflicts' => array(),
 			);
 		}
-		if ( $imdb_id !== self::normalize_imdb_id( get_post_meta( $review_id, '_lunara_imdb_title_id', true ) ) ) {
+		if ( $imdb_id !== self::normalize_imdb_id( Lunara_Review_Metadata::read( $review_id, '_lunara_imdb_title_id' ) ) ) {
 			return array( 'review_id' => $review_id, 'imdb_id' => $imdb_id, 'status' => 'stale_identity', 'conflicts' => array() );
 		}
 
@@ -830,7 +836,7 @@ final class Lunara_Review_Image_Studio {
 				$candidate = array(
 					'imdb_title_id' => $imdb_id,
 					'title'         => self::review_film_title( $review_id ),
-					'release_year'  => absint( get_post_meta( $review_id, '_lunara_year', true ) ),
+					'release_year'  => absint( Lunara_Review_Metadata::read( $review_id, '_lunara_year' ) ),
 				);
 			}
 			$candidate['imdb_title_id'] = $imdb_id;
@@ -955,7 +961,7 @@ final class Lunara_Review_Image_Studio {
 	 * @return array<string,mixed>
 	 */
 	public static function refresh_review_artwork( $review_id ) {
-		$imdb_id = self::normalize_imdb_id( get_post_meta( $review_id, '_lunara_imdb_title_id', true ) );
+		$imdb_id = self::normalize_imdb_id( Lunara_Review_Metadata::read( $review_id, '_lunara_imdb_title_id' ) );
 		return self::hydrate_review_identity( $review_id, $imdb_id, 'refresh_managed' );
 	}
 
@@ -1053,17 +1059,49 @@ final class Lunara_Review_Image_Studio {
 	}
 
 	/**
-	 * Update the ACF-backed Film Dossier backdrop.
+	 * Store the Film Dossier backdrop in post meta and read it back.
 	 *
 	 * @param int $movie_id Movie ID.
 	 * @param int $attachment_id Attachment ID.
 	 * @return bool
 	 */
 	private static function update_dossier_backdrop( $movie_id, $attachment_id ) {
-		if ( function_exists( 'update_field' ) ) {
-			return (bool) update_field( 'field_lunara_movie_backdrop_image', $attachment_id, $movie_id );
+		return Lunara_Entity_Meta::set( $movie_id, 'backdrop_image', $attachment_id );
+	}
+
+	/**
+	 * Store or clear the legacy image URL that mirrors a slot.
+	 *
+	 * Four of the five slot keys belong to Lunara_Review_Metadata. Those go
+	 * through its writer, so the value and its reference row stay apart. A
+	 * clear is stored as an empty value, which that layer records as an
+	 * explicit clear. If a URL fails its check, the mirror is cleared, so it
+	 * never keeps pointing at the previous picture. The Card key is not one
+	 * of the fifteen and keeps its plain row.
+	 *
+	 * @param int    $review_id Review ID.
+	 * @param string $legacy_key Legacy URL meta key.
+	 * @param string $url Image URL, or an empty string to clear.
+	 * @return bool
+	 */
+	private static function write_legacy_url( $review_id, $legacy_key, $url ) {
+		$url = '' === trim( (string) $url ) ? '' : esc_url_raw( (string) $url );
+
+		if ( isset( Lunara_Review_Metadata::fields()[ 'field_' . ltrim( $legacy_key, '_' ) ] ) ) {
+			if ( Lunara_Review_Metadata::write( $review_id, $legacy_key, $url ) ) {
+				return true;
+			}
+			if ( '' !== $url ) {
+				Lunara_Review_Metadata::write( $review_id, $legacy_key, '' );
+			}
+			return false;
 		}
-		return false !== update_post_meta( $movie_id, 'backdrop_image', $attachment_id );
+
+		if ( '' === $url ) {
+			return (bool) delete_post_meta( $review_id, $legacy_key );
+		}
+
+		return false !== update_post_meta( $review_id, $legacy_key, $url );
 	}
 
 	/**

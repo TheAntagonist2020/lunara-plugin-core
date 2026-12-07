@@ -13,7 +13,7 @@
 	var sources = {
 		intake: [ '#lunara_review_draft_import' ],
 		details: [ '#lunara_debrief_meta', '#lunara_review_details_meta' ],
-		debrief: [ '#acf-group_lunara_review_trinity', '.acf-postbox[data-key="group_lunara_review_trinity"]' ],
+		debrief: [ '#lunara_debrief_studio' ],
 		images: [ '#lunara-review-image-studio' ]
 	};
 	var panels = {};
@@ -139,7 +139,7 @@
 	}, true );
 
 	var observer = new MutationObserver( function () {
-		var errorField = stage.querySelector( '.acf-error, .form-invalid, [aria-invalid="true"]' );
+		var errorField = stage.querySelector( '.form-invalid, [aria-invalid="true"]' );
 		var errorPanel = errorField ? errorField.closest( '.lunara-review-workspace__panel' ) : null;
 		if ( errorPanel ) {
 			activate( errorPanel.id.replace( 'lunara-review-workspace-panel-', '' ), false );

@@ -308,6 +308,11 @@ function update_post_meta() {
     throw new RuntimeException( 'The read-only migration service attempted update_post_meta().' );
 }
 
+// Tripwire: the service must read plain post meta, never a field plugin.
+function get_field() {
+    throw new RuntimeException( 'The read-only migration service attempted get_field().' );
+}
+
 function update_field() {
     $GLOBALS['lunara_migration_test']['write_calls']++;
     throw new RuntimeException( 'The read-only migration service attempted update_field().' );
@@ -667,6 +672,35 @@ try {
     $apply_rejected = false !== strpos( $error->getMessage(), 'not available' );
 }
 lunara_migration_assert_true( $apply_rejected, 'Release C must expose no apply path.' );
+
+// 0.9.0: legacy Review values are read through the Review metadata layer.
+// Review 130 is a copy of the automatic Review 100, but its identity and its
+// Echo rows still hold old reference strings; the real values sit in the
+// unprefixed rows. The plan must be the same as for Review 100.
+$GLOBALS['lunara_migration_test']['posts'][130] = array( 'post_type' => 'review', 'post_status' => 'publish', 'title' => 'Old Reference Rows', 'content' => '', 'modified_gmt' => '2026-07-02 00:00:30' );
+$GLOBALS['lunara_migration_test']['meta'][130]  = array_merge(
+    $GLOBALS['lunara_migration_test']['meta'][100],
+    array(
+        '_lunara_imdb_title_id' => 'field_lunara_imdb_title_id',
+        'lunara_imdb_title_id'  => $GLOBALS['lunara_migration_test']['meta'][100]['_lunara_imdb_title_id'],
+        '_lunara_theme_echo'    => 'field_lunara_theme_echo',
+        'lunara_theme_echo'     => $GLOBALS['lunara_migration_test']['meta'][100]['_lunara_theme_echo'],
+    )
+);
+$writes_before_reference = $GLOBALS['lunara_migration_test']['write_calls'];
+$reference_report = Lunara_Debrief_Migration::census( array( 'review_ids' => array( '100', '130' ), 'generated_at_utc' => '2026-07-12T00:00:00Z' ) );
+$reference_review = lunara_migration_review( $reference_report, 130 );
+$plain_review     = lunara_migration_review( $reference_report, 100 );
+lunara_migration_assert_same( 'auto_migratable', $reference_review['classification'], 'A Review whose rows hold old reference strings must be planned from its real values.' );
+lunara_migration_assert_same( 10, $reference_review['reviewed_film']['resolved_film']['movie_id'], 'The reviewed film must resolve from the real IMDb ID.' );
+lunara_migration_assert_same( $plain_review['reviewed_film']['resolved_film'], $reference_review['reviewed_film']['resolved_film'], 'The reviewed film must resolve exactly as it does from a plain value row.' );
+lunara_migration_assert_same( 6, count( $reference_review['planned_writes'] ), 'All three films and reasons must be planned.' );
+lunara_migration_assert_same( array_column( $plain_review['planned_writes'], 'after' ), array_column( $reference_review['planned_writes'], 'after' ), 'The planned values must come from the real legacy text, never from a reference string.' );
+$GLOBALS['lunara_migration_test']['meta'][130]['lunara_imdb_title_id'] = '';
+$reference_only = lunara_migration_review( Lunara_Debrief_Migration::census( array( 'review_ids' => array( '130' ), 'generated_at_utc' => '2026-07-12T00:00:00Z' ) ), 130 );
+lunara_migration_assert_true( 'auto_migratable' !== $reference_only['classification'], 'A reference string alone is never a reviewed-film identity.' );
+lunara_migration_assert_same( $writes_before_reference, $GLOBALS['lunara_migration_test']['write_calls'], 'Reading through the metadata layer must not write.' );
+unset( $GLOBALS['lunara_migration_test']['posts'][130], $GLOBALS['lunara_migration_test']['meta'][130] );
 
 $migration_source = file_get_contents( dirname( __DIR__ ) . '/includes/class-lunara-debrief-migration.php' );
 $cli_source       = file_get_contents( dirname( __DIR__ ) . '/includes/class-lunara-debrief-cli.php' );

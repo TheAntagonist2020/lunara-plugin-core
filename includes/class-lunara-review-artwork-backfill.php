@@ -9,6 +9,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/class-lunara-review-metadata.php';
+
 final class Lunara_Review_Artwork_Backfill {
 
 	const PAGE_SLUG    = 'lunara-review-artwork-audit';
@@ -219,7 +221,7 @@ final class Lunara_Review_Artwork_Backfill {
 
 		foreach ( self::review_ids( false ) as $review_id ) {
 			$counts['total']++;
-			$imdb_id = (string) get_post_meta( $review_id, '_lunara_imdb_title_id', true );
+			$imdb_id = Lunara_Review_Metadata::read( $review_id, '_lunara_imdb_title_id' );
 			if ( preg_match( '/\btt\d{6,9}\b/i', $imdb_id ) ) {
 				$counts['identity_ready']++;
 			} else {
@@ -261,7 +263,7 @@ final class Lunara_Review_Artwork_Backfill {
 			array_filter(
 				$ids,
 				static function ( $review_id ) {
-					return (bool) preg_match( '/\btt\d{6,9}\b/i', (string) get_post_meta( $review_id, '_lunara_imdb_title_id', true ) );
+					return (bool) preg_match( '/\btt\d{6,9}\b/i', Lunara_Review_Metadata::read( $review_id, '_lunara_imdb_title_id' ) );
 				}
 			)
 		);

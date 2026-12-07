@@ -71,6 +71,10 @@ $GLOBALS['lunara_graph_test'] = array(
 	'rollback_failures'                 => array(),
 );
 
+// Field-plugin tripwire. CI runs this test twice: with the functions defined
+// to throw, and with LUNARA_FIELD_PLUGIN=absent, where none of them exists.
+require __DIR__ . '/field-plugin-tripwire-fixture.php';
+
 function apply_filters( $hook, $value ) {
 	return $value;
 }
@@ -297,5 +301,28 @@ Lunara_Graph_Growth::maybe_grow_on_publish( 'publish', 'draft', new WP_Post( 28,
 $rollback_failed_id = end( $GLOBALS['lunara_graph_test']['insertions'] );
 lunara_graph_assert_same( array( $rollback_failed_id, 'tt9876547', 28 ), end( $GLOBALS['lunara_graph_test']['rollback_failures'] ), 'A failed identity reservation and failed rollback must emit an observable failure action.' );
 lunara_graph_assert_same( $releases_before_identity_repair + 4, count( Lunara_Movie_Identity_Lock::$released ), 'Identity repair, reservation, rollback, and failure paths must release every acquired graph-growth claim.' );
+
+// 0.9.0: the Review identity is read through the Review metadata layer. A
+// value row that still holds an old reference string resolves to the real
+// IMDb ID in the unprefixed row; a reference string alone is no identity.
+$GLOBALS['lunara_graph_test']['persist_meta_input'] = true;
+$GLOBALS['lunara_graph_test']['identity_repair_result'] = true;
+$GLOBALS['lunara_graph_test']['direct_identity_reservation_result'] = true;
+$GLOBALS['lunara_graph_test']['delete_result'] = true;
+$insertions_before_reference = count( $GLOBALS['lunara_graph_test']['insertions'] );
+$GLOBALS['lunara_graph_test']['review_meta'][29] = array( '_lunara_imdb_title_id' => 'field_lunara_imdb_title_id' );
+$GLOBALS['lunara_graph_test']['titles'][29] = 'Reference Only';
+Lunara_Graph_Growth::maybe_grow_on_publish( 'publish', 'draft', new WP_Post( 29, 'review' ) );
+lunara_graph_assert_same( $insertions_before_reference, count( $GLOBALS['lunara_graph_test']['insertions'] ), 'An old reference string alone must never create a Movie.' );
+
+$GLOBALS['lunara_graph_test']['review_meta'][30] = array(
+	'_lunara_imdb_title_id' => 'field_lunara_imdb_title_id',
+	'lunara_imdb_title_id'  => 'tt5550001',
+);
+$GLOBALS['lunara_graph_test']['titles'][30] = 'Recovered Identity';
+Lunara_Graph_Growth::maybe_grow_on_publish( 'publish', 'draft', new WP_Post( 30, 'review' ) );
+lunara_graph_assert_same( $insertions_before_reference + 1, count( $GLOBALS['lunara_graph_test']['insertions'] ), 'A Review whose identity row holds an old reference string must still grow its Movie.' );
+$recovered_id = end( $GLOBALS['lunara_graph_test']['insertions'] );
+lunara_graph_assert_same( 'tt5550001', $GLOBALS['lunara_graph_test']['meta'][ $recovered_id ]['imdb_title_id'], 'The grown Movie must carry the real IMDb ID, not the reference string.' );
 
 echo "Graph growth identity regression checks passed.\n";

@@ -209,6 +209,19 @@ function add_action( $hook, $callback ) {
     $GLOBALS['lunara_import_admin_test']['actions'][] = array( $hook, $callback );
 }
 
+// Call every callback registered for a hook, as WordPress does.
+function do_action( $hook, ...$args ) {
+    foreach ( $GLOBALS['lunara_import_admin_test']['actions'] as $action ) {
+        if ( $hook === $action[0] ) {
+            call_user_func_array( $action[1], $args );
+        }
+    }
+}
+
+// Field-plugin tripwire. CI runs this test twice: with the functions defined
+// to throw, and with LUNARA_FIELD_PLUGIN=absent, where none of them exists.
+require __DIR__ . '/field-plugin-tripwire-fixture.php';
+
 function register_rest_route( $namespace, $route, $args ) {
     $GLOBALS['lunara_import_admin_test']['routes'][] = array( $namespace, $route, $args );
 }
@@ -346,11 +359,35 @@ Lunara_Movie_Import_Admin::init();
 $hooks = array_column( $GLOBALS['lunara_import_admin_test']['actions'], 0 );
 lunara_import_admin_assert_true( ! in_array( 'rest_api_init', $hooks, true ), 'Core must remain the single owner of private REST route bootstrapping.' );
 lunara_import_admin_assert_same(
-    3,
-    count( array_filter( $hooks, static function( $hook ) {
-        return 0 === strpos( $hook, 'acf/render_field/key=field_lunara_review_' ) && false !== strpos( $hook, '_movie' );
+    array(),
+    array_values( array_filter( $hooks, static function( $hook ) {
+        return 0 === strpos( $hook, 'acf/' );
     } ) ),
-    'Exactly three role-specific Movie field launchers must be registered.'
+    'The launcher must not depend on a field-plugin hook.'
+);
+
+// Debrief Studio fires its native hook once under each film picker. Only the
+// three Debrief film fields get a launcher, each with its own role.
+$launcher_roles = array();
+foreach ( array(
+    'field_lunara_review_theme_echo_movie',
+    'field_lunara_review_counter_program_movie',
+    'field_lunara_review_career_context_movie',
+    'field_lunara_review_theme_echo_note',
+    'field_lunara_movie_directors',
+    '',
+) as $studio_field_key ) {
+    $_GET = array( 'post' => 99 );
+    ob_start();
+    do_action( 'lunara_debrief_studio_movie_field', array( 'key' => $studio_field_key ) );
+    if ( preg_match( '/data-lunara-movie-import-launcher[^>]* data-role="([a-z_]+)"/', (string) ob_get_clean(), $launcher_match ) ) {
+        $launcher_roles[] = $launcher_match[1];
+    }
+}
+lunara_import_admin_assert_same(
+    array( 'theme_echo', 'counter_program', 'career_context' ),
+    $launcher_roles,
+    'The native Studio hook must print exactly one launcher for each Debrief film field, and none for any other field.'
 );
 
 Lunara_Movie_Import_Admin::register_rest_routes();

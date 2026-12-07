@@ -8,17 +8,145 @@ This plugin is load-bearing for the live site. It registers and maintains core r
 
 Do not deactivate it on the live site without first auditing theme/plugin dependencies and confirming graceful fallback behavior.
 
+## Native Fields (0.9.0)
+
+Core 0.9.0 needs no field plugin. Advanced Custom Fields, free or Pro, can
+stay inactive or be removed. Core calls none of its functions and hooks none
+of its actions or filters. Every meta key and stored shape is the one already
+in the database. Nothing is migrated and nothing is renamed.
+
+- **Storage.** `Lunara_Entity_Meta` registers the existing Film Dossier,
+  Talent, Ledger Entry and Debrief Studio meta keys with `register_post_meta`.
+  `get()`, `get_ids()` and `get_rows()` read post meta; `set()`, `set_ids()`
+  and `set_rows()` write it and read it back.
+  `get_rows( $movie_id, 'where_to_watch' )` returns rows with `provider_name`,
+  `access_type` and `url`, from the stored row shape (a count plus
+  `where_to_watch_{i}_{sub}`) or from a plain array. `set_rows()` writes the
+  row shape. Older tables over the native editor limit of 100 rows remain
+  readable in full and are read-only in the editor. Relationship IDs are stored as strings, the shape the theme's
+  filmography query matches. A new URL must start with `https://` or
+  `http://`. `get_rows()` returns each cell as it is stored, so the caller
+  escapes it: `esc_html()` for text and `esc_url()` for a link. A stored link
+  with no scheme (`//host/path` or `www.host/path`) is returned, not dropped.
+  Only a link with another scheme, such as `javascript:`, reads as empty.
+- **Film Dossier, Talent Profile and Ledger Entry boxes.**
+  `Lunara_Entity_Admin` adds one native box to each of the three edit screens.
+  Directors and cast are ticked lists with a search box. The backdrop is a
+  Media Library image. Where to Watch is a row table. The film and person of a
+  Ledger Entry are a select with a search box.
+- **Essay Builder.** `Lunara_Essays` is the native reader, writer and editor
+  box for essay modules on journal entries, posts and reviews.
+  `lunara_get_essay_modules( $post_id )` returns the modules in order, each a
+  row with `layout` plus its values. The stored shape is unchanged: the
+  ordered layout names in `essay_modules`, each value in
+  `essay_modules_{i}_{sub}`. The five layouts are `prose`, `pullquote`,
+  `inset_frame`, `video_spread` and `cinema_banner`, twenty modules at most.
+  Prose is a plain text or HTML field.
+- **Debrief Studio** is a native meta box on the Review editor. It writes the
+  same eight keys as before. Each film field is a plain select with a search
+  box beside it.
+- **Review Intake** applies a draft and harvests an inline Debrief on save
+  with plain post meta.
+- **Image Studio** stores a Film Dossier backdrop with
+  `Lunara_Entity_Meta::set()`.
+
+### Save rules for the native boxes
+
+One rule tells an edited control from an untouched one. Each box prints every
+control twice: the control the editor sees, and a hidden copy under a second
+name that nothing touches (`Lunara_Form_Copy`). The copy is the same kind of
+control with the same content, so a browser treats both the same way. The
+editor remembers interactions with each control so it can save a return to
+the original value after an earlier save on the same page.
+
+- A control that was not edited is not cleaned, not checked and not written.
+  An older value that today's rules would refuse stays as it is and raises no
+  warning. This holds whatever is stored by then: a form that was loaded
+  before Review Intake, the graph builder, an agent or a second tab changed
+  the post cannot put the older values back. It holds for the entity boxes,
+  the Essay Builder, Debrief Studio, and the Review Controls and Review
+  Details inputs (score, year, IMDb ID, Where to Watch, director, runtime,
+  studio).
+- The copies are the last thing a box prints, with an end marker. A form
+  that arrives without them is not complete, and nothing from that box is
+  saved. A Review form that was loaded before 0.9.0 has no copies: reload the
+  editor once after the update.
+- A save with no box nonce changes nothing. A programmatic `wp_update_post()`
+  fires `save_post` with no form.
+- Autosaves and revisions change nothing. So does a user who cannot edit the
+  post, and a second post saved in the same request. This includes the Review
+  Controls, Review Details and Image Studio boxes.
+- An edited field is written only when its value changed.
+- In an edited Where to Watch table and an edited essay, a value the editor
+  did not touch keeps its stored text. Only a new or changed value is
+  cleaned. In an edited list of directors or cast, a link that is already
+  stored is kept, also when its post is gone. Untick it to remove it.
+- An empty row table, or an empty essay, deletes the rows it owned and
+  nothing else.
+- A changed value that cannot be understood (a date, a URL, an IMDb ID, an
+  image, a link in the table, a video address in an essay) is refused. The
+  old value stays, or the new cell stays empty, and a notice names the field.
+- A write that does not read back is reported in a notice. This includes the
+  Essay Builder.
+- In the Review Controls box, emptying a field that held a value is recorded
+  as a deliberate clear, and no importer fills it again. An input that was
+  empty and stays empty is not written and not recorded. So a field cannot be
+  locked empty by saving it empty: a later import, or the theme's content
+  parser on a save with no editor form, may fill it. To keep a field empty,
+  enter a value, save, empty it and save again.
+- A stored year the list does not offer is shown as an extra option.
+- WordPress's own Custom Fields box is taken off the Review, Film Dossier,
+  Talent Profile, Ledger Entry, journal and post screens. It lists these keys
+  and posts every one back on each save.
+- Review Intake harvests a pasted inline Debrief only when the editor saves
+  the Review from its Classic Editor form. Quick Edit, Bulk Edit, an autosave
+  and a save made by code leave the body and the fields alone. The harvest
+  removes the inline Debrief with a second save of the same Review, and the
+  form handlers skip that second save.
+- `Lunara_Review_Metadata::write()` compares a number field as a number when
+  it reads the value back. The theme stores a score as a number, so `4.0`
+  reads back as `4`.
+- Every box works with no script. The script adds the search, the Media
+  Library button, and the add, move and remove buttons.
+- The field script and stylesheet load only on the edit screens that use
+  them.
+
+### Old data is repaired when it is read
+
+Two kinds of old rows exist. Neither is rewritten in bulk.
+
+- **Relationships stored as integers.** A raw writer once stored
+  `directors` and `principal_cast` as integer IDs. The theme and the Debrief
+  suggestions find a person's films with a `LIKE` on the quoted ID, which
+  misses those rows. `Lunara_Entity_Meta` now widens such a query before it
+  runs (`pre_get_posts`), so it matches both shapes.
+  `Lunara_Entity_Meta::relationship_clause( 'directors', $person_id )` returns
+  the same clause for new code. `get_ids()` reads both shapes. The registered
+  sanitizer stores string IDs for every writer from now on, and an edit
+  of the list on the edit screen rewrites that one Film Dossier.
+- **Review keys that hold an old reference string.** On some Reviews a
+  `_lunara_*` row holds `field_lunara_*` instead of the value.
+  `Lunara_Review_Metadata::read()` then returns the real value from the
+  unprefixed row. It never writes. Every reader in Core uses it: the Review
+  Library, graph growth, Image Studio, the artwork audit, the Debrief census
+  and the Debrief suggestions.
+
 ## Review Editorial Fields
 
-Core 0.8.19 owns compatibility for the fifteen confirmed scalar fields in the
-legacy unified ACF Review group. Their canonical values remain in `_lunara_*`;
-ACF references use `__lunara_*` at runtime, retaining the existing field keys.
-`Lunara_Review_Metadata::read()` resolves old references without writing;
-`write()` stores normalized native values and separate references with readback.
-The old link/image shapes are converted to native viewing text/image URLs.
-Native editor submissions and explicit clears take precedence over stale ACF
-inputs, and conditional draft imports respect existing values and clears.
-The database field definitions and disabled group state remain unchanged.
+`Lunara_Review_Metadata` is the only path to the fifteen Review scalar keys
+(`_lunara_score`, `_lunara_year`, `_lunara_imdb_title_id`, `_lunara_where`,
+the three pairing texts, and the four image URLs with their captions).
+`read()` resolves an old reference string without writing. `write()` stores
+the value in `_lunara_*` and a marker in `__lunara_*`, then reads both back.
+An empty value with its marker is an explicit clear, and an importer does not
+refill it. Old link and image shapes read as viewing text and image URLs. The
+class hooks nothing. Do not delete the `__lunara_*` or unprefixed `lunara_*`
+rows: the first marks a clear, the second can be the only copy of a value.
+
+Core 0.8.19 also filtered the field plugin's own reads and writes of these
+keys. That filter layer is removed in 0.9.0, because Core no longer hooks a
+field plugin at all. If the field plugin is ever turned on again, keep its old
+Review field group (`group_lunara_review_unified`) disabled, as it is today.
 
 Review artwork uses a direct TMDB lookup by the saved canonical IMDb ID and
 requires an exact identity match before saving `_lunara_tmdb_poster_url` and
@@ -37,7 +165,10 @@ active work. Custom artwork remains protected.
 
 Lunara Core owns the Review-side Debrief data contract. A Debrief has exactly
 three ordered roles: `theme_echo`, `counter_program`, and `career_context`.
-Each role uses its existing fixed ACF movie relationship and note field. The
+Each role uses its existing fixed movie relationship and note meta keys
+(`{role}_movie`, `{role}_note`). `Lunara_Debrief_Contract::read_field()` and
+`write_field()` read and write those keys in post meta; a write stores the
+value and its reference row, then reads both back. The
 contract normalizes the legacy `_lunara_craft_mirror` value to Career Context,
 but does not write migrations or change public rendering.
 
@@ -50,12 +181,28 @@ The public theme may consume these hook-free helpers:
 
 ## Debrief Studio
 
-When ACF Pro is active, the Review editor presents a tabbed Debrief Studio with
-one searchable canonical-film selector and one editorial reason for each fixed
-role. Incomplete work can be saved normally. Changing readiness to `ready` or
-`published` enforces all three films, all three reasons, unique companions, and
-prevents the reviewed film from pairing with itself. The saved preview and
-source-film summary use local WordPress data only.
+When the Film Dossier post type exists, the Review editor shows a native
+Debrief Studio box with one searchable film picker and one editorial reason
+for each fixed role. No field plugin is needed. Incomplete work saves
+normally. `ready` and `published` need all three films, all three reasons,
+unique companions, and a reviewed film that does not pair with itself.
+
+A native save cannot stop the Review save. If the editor changed the Studio
+and `ready` or `published` fails those checks, the changed fields are saved,
+the Debrief is stored as `incomplete`, and a notice on the editor lists what
+is missing. If the editor changed nothing in the Studio, nothing is written
+and the stored status stays. A Published Debrief whose companion film stopped
+being public then gets a warning notice only. The theme checks the Debrief
+again when it prints it, so it shows again once the film is public. The saved
+preview and source-film summary use local WordPress data only.
+
+The Studio saves only the Review its form belongs to. A field that comes back
+as the box showed it is left exactly as stored.
+
+The film search is an `admin-ajax.php` action. It needs the Studio search
+nonce and the right to edit the Review, and it only reads. The private Movie
+importer prints its launcher under each picker through the
+`lunara_debrief_studio_movie_field` action.
 
 ## Private Movie Importer
 
@@ -149,7 +296,7 @@ The article editor remains unchanged, while Review Intake, Film Details,
 Debrief Studio, and Review Image Studio become one keyboard-accessible tabbed
 workspace directly beneath it. The shell moves the existing field panels in
 the browser instead of copying, unregistering, or resaving them, so every
-established nonce, parser, ACF field, image control, and save hook retains its
+established nonce, parser, field, image control, and save hook retains its
 original data contract. If its JavaScript is unavailable, WordPress displays
 the original meta boxes in their normal positions.
 
@@ -245,7 +392,7 @@ WordPress blocks and structured fields.
 
 Core `0.6.3` adds an operator-only WP-CLI census and migration dry run. Both
 commands are application-data read-only: they do not update Review content,
-ACF fields, legacy metadata, post status, options, or remote services. Normal
+Debrief fields, legacy metadata, post status, options, or remote services. Normal
 WordPress reads may warm object or metadata caches; the commands never clear
 those caches or use them as migration state.
 
@@ -282,7 +429,7 @@ author the editor-owned pairing reason.
 
 There is no Debrief reconciliation apply command in this release. None of
 these Debrief CLI services updates
-Review content, ACF fields, legacy metadata, post status, taxonomy terms,
+Review content, Debrief fields, legacy metadata, post status, taxonomy terms,
 options, transients, or remote services. They are not loaded during public or
 editor WordPress requests.
 
@@ -316,7 +463,27 @@ data must already exist; the service never fetches or caches it.
   file/clipboard Preview and Apply handlers. Set `LUNARA_BROWSER_EXECUTABLE`
   to a local Chrome/Chromium executable if it is not found automatically.
   These browser tests use REST response fixtures; PHP tests exercise parsing
-  and modeled WordPress/ACF persistence separately.
+  and modeled WordPress post meta persistence separately.
+- Run `node tests/debrief-studio-browser.js` for the native Debrief Studio
+  picker, the Review Studio Debrief tab, the importer launcher and the live
+  Debrief harvest. It renders the real editor markup with `php`.
+- Run `node tests/meta-fields-browser.js` for the field script on the real
+  Film Dossier and Essay Builder boxes. It hands the posted form to the real
+  PHP save handlers.
+- Run `php tests/entity-meta-regression.php` for native field storage.
+- Run `php tests/entity-admin-regression.php` for the Film Dossier, Talent
+  Profile and Ledger Entry boxes.
+- Run `php tests/essay-modules-regression.php` for the Essay Builder reader,
+  writer and box.
+- Run `php tests/relationship-read-regression.php` and
+  `php tests/review-metadata-regression.php` for the read-time repairs.
+- Run `php tests/review-form-harvest-regression.php` for one whole Review
+  editor save. It loads the plugin, posts the real form and runs every
+  `save_post_review` handler in order, including the second save the inline
+  Debrief harvest makes.
+- Run any of the tests above with `LUNARA_FIELD_PLUGIN=absent` to prove it
+  with no field-plugin function defined at all.
+- Run `php tests/review-library-identity-regression.php`.
 - Run `php tests/core-lifecycle-regression.php`.
 - Run `php tests/debrief-contract-regression.php`.
 - Run `php tests/debrief-migration-regression.php`.
