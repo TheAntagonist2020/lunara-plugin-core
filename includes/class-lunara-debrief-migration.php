@@ -65,7 +65,7 @@ final class Lunara_Debrief_Migration {
             return $out;
         }
 
-        preg_match_all( '/\btt\d{6,9}\b/i', $raw, $matches );
+        preg_match_all( '/\btt\d{6,10}\b/i', $raw, $matches );
         $imdb_ids = array();
         foreach ( isset( $matches[0] ) ? $matches[0] : array() as $match ) {
             $normalized = self::normalize_imdb_title_id( $match );
@@ -1125,7 +1125,7 @@ final class Lunara_Debrief_Migration {
     private static function normalize_imdb_title_id( $value ) {
         return class_exists( 'Lunara_Debrief_Contract' )
             ? Lunara_Debrief_Contract::normalize_imdb_title_id( $value )
-            : ( preg_match( '/\b(tt\d{6,9})\b/i', (string) $value, $match ) ? strtolower( $match[1] ) : '' );
+            : ( preg_match( '/\b(tt\d{6,10})\b/i', (string) $value, $match ) ? strtolower( $match[1] ) : '' );
     }
 
     /**

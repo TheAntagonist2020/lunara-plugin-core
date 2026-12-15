@@ -322,4 +322,161 @@ $contract_source = file_get_contents( dirname( __DIR__ ) . '/includes/class-luna
 lunara_debrief_test_assert_true( false === strpos( $contract_source, 'wp_remote_get' ), 'The Core Debrief contract must never perform remote HTTP.' );
 lunara_debrief_test_assert_true( false === strpos( $contract_source, 'lunara_get_title_poster_html' ), 'The Core contract must not depend on theme poster rendering.' );
 
+// F1: Canonical unabbreviated Debrief role labels and shorthand role aliases.
+lunara_debrief_test_assert_same(
+    array(
+        'theme_echo'      => 'Theme Echo',
+        'counter_program' => 'Counter Program',
+        'career_context'  => 'Career Context',
+    ),
+    array_map( static function ( $definition ) { return $definition['label']; }, $roles ),
+    'Debrief roles must expose full unabbreviated canonical labels.'
+);
+foreach (
+    array(
+        'echo'            => 'theme_echo',
+        'Theme Echo'      => 'theme_echo',
+        'counter'         => 'counter_program',
+        'Counter Program' => 'counter_program',
+        'Counter-Program' => 'counter_program',
+        'context'         => 'career_context',
+        'Career Context'  => 'career_context',
+        'Craft Mirror'    => 'career_context',
+    ) as $raw_role => $expected_role
+) {
+    lunara_debrief_test_assert_same(
+        $expected_role,
+        Lunara_Debrief_Contract::normalize_role( $raw_role ),
+        "Role alias '{$raw_role}' must normalize to '{$expected_role}'."
+    );
+}
+
+// F4: 6-to-10 digit IMDb title ID support and offline/layered Oscars summary contract.
+lunara_debrief_test_assert_same(
+    'tt1234567890',
+    Lunara_Debrief_Contract::normalize_imdb_title_id( 'https://www.imdb.com/title/TT1234567890/' ),
+    '10-digit IMDb title IDs must normalize cleanly.'
+);
+lunara_debrief_test_assert_same( '', Lunara_Debrief_Contract::normalize_imdb_title_id( 'tt12345' ), '5-digit IMDb IDs must be rejected.' );
+lunara_debrief_test_assert_same( '', Lunara_Debrief_Contract::normalize_imdb_title_id( 'tt12345678901' ), '11-digit IMDb IDs must be rejected.' );
+$ten_digit_parsed = Lunara_Debrief_Contract::parse_pairing_text( 'Recent Film (2025) [tt1234567890] — Extends the argument.' );
+lunara_debrief_test_assert_true( $ten_digit_parsed['valid'] && 'tt1234567890' === $ten_digit_parsed['imdb_id'], 'Pairing text parser must accept 10-digit IMDb IDs.' );
+
+// Offline fallback when no filter, AAT_Read_API, or legacy helper exists.
+lunara_debrief_test_assert_true(
+    ! function_exists( 'apply_filters' ) && ! class_exists( 'AAT_Read_API', false ) && ! function_exists( 'lunara_get_oscar_ledger_counts' ),
+    'Offline check must run before any Oscars resolver exists.'
+);
+lunara_debrief_test_assert_same(
+    array( 'available' => false, 'nominations' => 0, 'wins' => 0, 'ceremonies' => 0, 'url' => '' ),
+    Lunara_Debrief_Contract::oscars_summary( 'tt0000012' ),
+    'Oscars summary must return a safe empty shape when Oscars Ledger is absent.'
+);
+lunara_debrief_test_assert_same(
+    Lunara_Debrief_Contract::empty_oscars_summary(),
+    $stored_result['record']['pairings'][1]['oscars'],
+    'Resolved pairings must carry the canonical oscars key through record_from_review() and validate().'
+);
+
+// Layer 3: Legacy lunara_get_oscar_ledger_counts() adapter (runtime declaration).
+if ( ! function_exists( 'lunara_get_oscar_ledger_counts' ) ) {
+    function lunara_get_oscar_ledger_counts( $tt ) {
+        if ( 'tt0000012' === $tt ) {
+            return array( 'noms' => 5, 'wins' => 2 );
+        }
+        return array( 'noms' => 0, 'wins' => 0 );
+    }
+}
+lunara_debrief_test_assert_same(
+    array( 'available' => true, 'nominations' => 5, 'wins' => 2, 'ceremonies' => 0, 'url' => '/oscars/title/tt0000012/' ),
+    Lunara_Debrief_Contract::oscars_summary( 'tt0000012' ),
+    'Legacy lunara_get_oscar_ledger_counts() counts must adapt to the canonical summary shape.'
+);
+lunara_debrief_test_assert_same(
+    Lunara_Debrief_Contract::empty_oscars_summary(),
+    Lunara_Debrief_Contract::oscars_summary( 'tt0000011' ),
+    'Zero nominations and zero wins from the legacy helper must report available=false and empty URL.'
+);
+$record_with_legacy_oscars    = Lunara_Debrief_Contract::record_from_review( 99 );
+$validated_with_legacy_oscars = Lunara_Debrief_Contract::validate( $record_with_legacy_oscars );
+lunara_debrief_test_assert_same(
+    5,
+    $validated_with_legacy_oscars['record']['pairings'][1]['oscars']['nominations'],
+    'validate() must preserve resolved Oscars nominations on pairings.'
+);
+lunara_debrief_test_assert_same(
+    2,
+    $validated_with_legacy_oscars['record']['pairings'][1]['oscars']['wins'],
+    'validate() must preserve resolved Oscars wins on pairings.'
+);
+
+// Layer 2: AAT_Read_API::entity_summary() takes precedence over legacy helper.
+if ( ! class_exists( 'AAT_Read_API', false ) ) {
+    class AAT_Read_API {
+        public static function entity_summary( $tt ) {
+            if ( 'tt0000012' === $tt ) {
+                return array(
+                    'available'   => true,
+                    'nominations' => 8,
+                    'wins'        => 3,
+                    'ceremonies'  => 1,
+                    'url'         => 'https://example.test/oscars/title/tt0000012/',
+                );
+            }
+            return array(
+                'available'   => false,
+                'nominations' => 0,
+                'wins'        => 0,
+                'ceremonies'  => 0,
+                'url'         => '',
+            );
+        }
+    }
+}
+lunara_debrief_test_assert_same(
+    array(
+        'available'   => true,
+        'nominations' => 8,
+        'wins'        => 3,
+        'ceremonies'  => 1,
+        'url'         => 'https://example.test/oscars/title/tt0000012/',
+    ),
+    Lunara_Debrief_Contract::oscars_summary( 'tt0000012' ),
+    'AAT_Read_API::entity_summary() must take precedence over the legacy counts helper.'
+);
+
+// Layer 1: lunara_debrief_oscars_summary filter takes precedence over AAT_Read_API, and null falls through.
+$GLOBALS['lunara_debrief_oscars_filter'] = null;
+if ( ! function_exists( 'apply_filters' ) ) {
+    function apply_filters( $tag, $value, $tt = '' ) {
+        if ( 'lunara_debrief_oscars_summary' === $tag && is_callable( $GLOBALS['lunara_debrief_oscars_filter'] ?? null ) ) {
+            return call_user_func( $GLOBALS['lunara_debrief_oscars_filter'], $value, $tt );
+        }
+        return $value;
+    }
+}
+lunara_debrief_test_assert_same(
+    8,
+    lunara_debrief_get_oscars_summary( 'tt0000012' )['nominations'],
+    'When the filter returns null, oscars_summary() must fall through to AAT_Read_API.'
+);
+$GLOBALS['lunara_debrief_oscars_filter'] = static function ( $value, $tt ) {
+    unset( $value );
+    if ( 'tt0000011' === $tt ) {
+        return array( 'available' => true, 'nominations' => 11, 'wins' => 4, 'ceremonies' => 2 );
+    }
+    return null;
+};
+lunara_debrief_test_assert_same(
+    array(
+        'available'   => true,
+        'nominations' => 11,
+        'wins'        => 4,
+        'ceremonies'  => 2,
+        'url'         => '/oscars/title/tt0000011/',
+    ),
+    lunara_debrief_get_oscars_summary( 'tt0000011' ),
+    'lunara_debrief_oscars_summary filter must override downstream resolvers and normalize its URL fallback.'
+);
+
 echo "Debrief contract regression checks passed.\n";

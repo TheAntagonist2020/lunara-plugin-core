@@ -969,4 +969,14 @@ $legacy_record = Lunara_Debrief_Contract::record_from_review( 99 );
 lunara_studio_assert_same( 11, $legacy_record['pairings'][0]['film']['movie_id'], 'With empty Studio fields the public reader still falls back to the legacy film.' );
 lunara_studio_assert_same( 'Legacy theme reason.', $legacy_record['pairings'][0]['editorial_reason'], 'With empty Studio fields the public reader still falls back to the legacy reason.' );
 
+// F1 + F3 + F4 behavior checks in Studio markup and saved preview.
+lunara_studio_assert_true( false !== strpos( $html, 'Theme Echo Film' ), 'Studio must label the first pairing picker Theme Echo Film.' );
+lunara_studio_assert_true( false !== strpos( $html, 'Counter Program Film' ), 'Studio must label the second pairing picker Counter Program Film.' );
+lunara_studio_assert_true( false !== strpos( $html, 'Career Context Film' ), 'Studio must label the third pairing picker Career Context Film.' );
+lunara_studio_assert_true( false !== strpos( $preview_html, '<p class="lunara-pair-preview-role">Theme Echo</p>' ), 'Preview cards must display the full Theme Echo label.' );
+lunara_studio_assert_true( false !== strpos( $preview_html, '<p class="lunara-pair-preview-role">Counter Program</p>' ), 'Preview cards must display the full Counter Program label.' );
+lunara_studio_assert_true( false !== strpos( $preview_html, '<p class="lunara-pair-preview-role">Career Context</p>' ), 'Preview cards must display the full Career Context label.' );
+lunara_studio_assert_true( false !== strpos( $preview_html, 'data-lunara-debrief-press-readiness' ), 'Studio preview must render the Press & Debrief Readiness summary.' );
+lunara_studio_assert_true( false !== strpos( $preview_html, 'https://example.test/oscars/title/tt0000012/' ), 'Studio preview must link resolved Oscars summaries to their Ledger URL.' );
+
 echo 'Debrief Studio regression checks passed (' . $GLOBALS['lunara_studio_test']['checks'] . " checks).\n";

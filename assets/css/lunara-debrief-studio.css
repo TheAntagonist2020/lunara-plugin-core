@@ -243,6 +243,59 @@
     margin: 7px 0 0 18px;
 }
 
+.lunara-debrief-press-readiness {
+    margin: 16px 18px 0;
+    padding: 12px 14px;
+    border: 1px solid #d6dde1;
+    border-left: 4px solid #b76c35;
+    background: #fff;
+}
+
+.lunara-debrief-press-readiness.is-ready {
+    border-left-color: #3d8061;
+    background: #f5fbf8;
+}
+
+.lunara-debrief-press-readiness-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+    color: #172b3a;
+    font-size: 13px;
+}
+
+.lunara-debrief-press-readiness-head span {
+    color: #536572;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.lunara-debrief-press-readiness-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 5px;
+}
+
+.lunara-debrief-press-readiness-list li {
+    padding-left: 10px;
+    border-left: 2px solid #cbd5de;
+    color: #334155;
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.lunara-debrief-press-readiness-list li.is-pass {
+    border-left-color: #3d8061;
+}
+
+.lunara-debrief-press-readiness-list li.is-fail {
+    border-left-color: #b76c35;
+}
+
 .lunara-pair-preview {
     margin: 18px;
     overflow: hidden;

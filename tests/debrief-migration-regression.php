@@ -702,6 +702,29 @@ lunara_migration_assert_true( 'auto_migratable' !== $reference_only['classificat
 lunara_migration_assert_same( $writes_before_reference, $GLOBALS['lunara_migration_test']['write_calls'], 'Reading through the metadata layer must not write.' );
 unset( $GLOBALS['lunara_migration_test']['posts'][130], $GLOBALS['lunara_migration_test']['meta'][130] );
 
+// F5: End-to-end CLI audit command defaults to published Reviews and reports
+// every published Review under 3 pairings without writing anything.
+require_once dirname( __DIR__ ) . '/includes/class-lunara-debrief-reconciliation.php';
+$writes_before_audit = $GLOBALS['lunara_migration_test']['write_calls'];
+WP_CLI::$lines = array();
+$cli->audit( array(), array( 'format' => 'json' ) );
+$audit_json = json_decode( implode( "\n", WP_CLI::$lines ), true );
+lunara_migration_assert_same( 'backfill-audit', $audit_json['mode'] ?? '', 'CLI audit JSON must report backfill-audit mode.' );
+lunara_migration_assert_same( 'publish', $audit_json['run']['arguments']['post_status'] ?? '', 'CLI audit must default post_status to publish.' );
+lunara_migration_assert_same( 0, $audit_json['summary']['writes_performed'] ?? -1, 'CLI audit must perform zero writes.' );
+lunara_migration_assert_same( $writes_before_audit, $GLOBALS['lunara_migration_test']['write_calls'], 'CLI audit must not call any write function.' );
+$audit_ids = array_column( $audit_json['backfill_queue'] ?? array(), 'review_id' );
+lunara_migration_assert_true( ! in_array( 100, $audit_ids, true ) && ! in_array( 101, $audit_ids, true ), 'Complete 3/3 published Reviews (100 auto-migratable, 101 canonical) must not appear in backfill queue.' );
+lunara_migration_assert_true( in_array( 105, $audit_ids, true ) && in_array( 106, $audit_ids, true ) && in_array( 113, $audit_ids, true ), 'Published Reviews missing pairings/reasons/IMDb (105, 106, 113) must appear in backfill queue.' );
+lunara_migration_assert_true( ! in_array( 118, $audit_ids, true ), 'Draft Reviews (118) must not appear in default published audit.' );
+
+WP_CLI::$lines = array();
+$cli->audit( array(), array( 'review-id' => '106,113', 'format' => 'summary' ) );
+$audit_summary = implode( "\n", WP_CLI::$lines );
+lunara_migration_assert_true( false !== strpos( $audit_summary, 'Lunara Film Debrief backfill audit' ), 'CLI audit summary must include the Lunara Film header.' );
+lunara_migration_assert_true( false !== strpos( $audit_summary, '#106 | publish | 0/3 pairings | missing: Theme Echo, Counter Program, Career Context' ), 'CLI audit summary must list 0/3 published Review with canonical role names.' );
+lunara_migration_assert_true( false !== strpos( $audit_summary, '#113 | publish | 2/3 pairings | missing: Theme Echo' ), 'CLI audit summary must list 2/3 published Review with exact missing role.' );
+
 $migration_source = file_get_contents( dirname( __DIR__ ) . '/includes/class-lunara-debrief-migration.php' );
 $cli_source       = file_get_contents( dirname( __DIR__ ) . '/includes/class-lunara-debrief-cli.php' );
 lunara_migration_assert_true( false === strpos( $migration_source, 'posts_per_page\'         => 1' ), 'Candidate lookup must never be capped at one Movie.' );

@@ -41,7 +41,7 @@ final class Lunara_Debrief_Contract {
     public static function roles() {
         return array(
             self::ROLE_THEME_ECHO => array(
-                'label'            => __( 'Echo', 'lunara-core' ),
+                'label'            => __( 'Theme Echo', 'lunara-core' ),
                 'movie_field'      => 'theme_echo_movie',
                 'movie_field_key'  => 'field_lunara_review_theme_echo_movie',
                 'reason_field'     => 'theme_echo_note',
@@ -49,7 +49,7 @@ final class Lunara_Debrief_Contract {
                 'legacy_meta_keys' => array( '_lunara_theme_echo' ),
             ),
             self::ROLE_COUNTER_PROGRAM => array(
-                'label'            => __( 'Counter', 'lunara-core' ),
+                'label'            => __( 'Counter Program', 'lunara-core' ),
                 'movie_field'      => 'counter_program_movie',
                 'movie_field_key'  => 'field_lunara_review_counter_program_movie',
                 'reason_field'     => 'counter_program_note',
@@ -57,7 +57,7 @@ final class Lunara_Debrief_Contract {
                 'legacy_meta_keys' => array( '_lunara_counter_program' ),
             ),
             self::ROLE_CAREER_CONTEXT => array(
-                'label'            => __( 'Context', 'lunara-core' ),
+                'label'            => __( 'Career Context', 'lunara-core' ),
                 'movie_field'      => 'career_context_movie',
                 'movie_field_key'  => 'field_lunara_review_career_context_movie',
                 'reason_field'     => 'career_context_note',
@@ -257,11 +257,13 @@ final class Lunara_Debrief_Contract {
         $role = preg_replace( '/[^a-z0-9_]/', '', $role );
 
         $aliases = array(
+            'echo'            => self::ROLE_THEME_ECHO,
             'theme'           => self::ROLE_THEME_ECHO,
             'theme_echo'      => self::ROLE_THEME_ECHO,
             'counter'         => self::ROLE_COUNTER_PROGRAM,
             'counterprogram'  => self::ROLE_COUNTER_PROGRAM,
             'counter_program' => self::ROLE_COUNTER_PROGRAM,
+            'context'         => self::ROLE_CAREER_CONTEXT,
             'craft'           => self::ROLE_CAREER_CONTEXT,
             'craft_mirror'    => self::ROLE_CAREER_CONTEXT,
             'career'          => self::ROLE_CAREER_CONTEXT,
@@ -280,7 +282,7 @@ final class Lunara_Debrief_Contract {
     public static function normalize_imdb_title_id( $value ) {
         $value = strtolower( trim( (string) $value ) );
 
-        if ( preg_match( '/\b(tt\d{6,9})\b/', $value, $matches ) ) {
+        if ( preg_match( '/\b(tt\d{6,10})\b/', $value, $matches ) ) {
             return $matches[1];
         }
 
@@ -317,7 +319,7 @@ final class Lunara_Debrief_Contract {
             return $out;
         }
 
-        preg_match_all( '/\btt\d{6,9}\b/i', $text, $id_matches );
+        preg_match_all( '/\btt\d{6,10}\b/i', $text, $id_matches );
         $imdb_ids = array_values( array_unique( array_map( 'strtolower', $id_matches[0] ?? array() ) ) );
         if ( 1 !== count( $imdb_ids ) ) {
             $out['errors'][] = count( $imdb_ids ) > 1 ? 'multiple_imdb_ids' : 'missing_imdb_id';
@@ -425,6 +427,99 @@ final class Lunara_Debrief_Contract {
     }
 
     /**
+     * Empty normalized Oscars Ledger summary payload.
+     *
+     * @return array<string,mixed>
+     */
+    public static function empty_oscars_summary() {
+        return array(
+            'available'   => false,
+            'nominations' => 0,
+            'wins'        => 0,
+            'ceremonies'  => 0,
+            'url'         => '',
+        );
+    }
+
+    /**
+     * Normalize an Oscars summary payload from a filter, API, or legacy helper.
+     *
+     * @param mixed  $summary Raw summary array.
+     * @param string $imdb_id Optional IMDb title ID for URL fallback.
+     * @return array<string,mixed>
+     */
+    public static function normalize_oscars_summary( $summary, $imdb_id = '' ) {
+        if ( ! is_array( $summary ) ) {
+            return self::empty_oscars_summary();
+        }
+
+        $tt          = self::normalize_imdb_title_id( $imdb_id );
+        $nominations = absint( $summary['nominations'] ?? ( $summary['noms'] ?? 0 ) );
+        $wins        = absint( $summary['wins'] ?? 0 );
+        $ceremonies  = absint( $summary['ceremonies'] ?? 0 );
+        $available   = array_key_exists( 'available', $summary )
+            ? (bool) $summary['available']
+            : ( $nominations > 0 || $wins > 0 || $ceremonies > 0 );
+        $url         = isset( $summary['url'] ) && is_string( $summary['url'] ) ? trim( $summary['url'] ) : '';
+
+        if ( '' === $url && $available && '' !== $tt ) {
+            $url = function_exists( 'home_url' )
+                ? home_url( '/oscars/title/' . $tt . '/' )
+                : '/oscars/title/' . $tt . '/';
+        }
+
+        return array(
+            'available'   => $available,
+            'nominations' => $nominations,
+            'wins'        => $wins,
+            'ceremonies'  => $ceremonies,
+            'url'         => $url,
+        );
+    }
+
+    /**
+     * Resolve read-only Oscars Ledger summary counts for one IMDb title ID.
+     *
+     * Resolution order:
+     * 1. `lunara_debrief_oscars_summary` filter (when an array is returned)
+     * 2. `AAT_Read_API::entity_summary( $tt )`
+     * 3. `lunara_get_oscar_ledger_counts( $tt )` legacy adapter
+     * 4. Deterministic empty fallback with zero DB or remote calls.
+     *
+     * @param mixed $imdb_id Raw IMDb title ID.
+     * @return array<string,mixed>
+     */
+    public static function oscars_summary( $imdb_id ) {
+        $tt = self::normalize_imdb_title_id( $imdb_id );
+        if ( '' === $tt ) {
+            return self::empty_oscars_summary();
+        }
+
+        if ( function_exists( 'apply_filters' ) ) {
+            $filtered = apply_filters( 'lunara_debrief_oscars_summary', null, $tt );
+            if ( is_array( $filtered ) ) {
+                return self::normalize_oscars_summary( $filtered, $tt );
+            }
+        }
+
+        if ( class_exists( 'AAT_Read_API' ) && method_exists( 'AAT_Read_API', 'entity_summary' ) ) {
+            $summary = AAT_Read_API::entity_summary( $tt );
+            if ( is_array( $summary ) ) {
+                return self::normalize_oscars_summary( $summary, $tt );
+            }
+        }
+
+        if ( function_exists( 'lunara_get_oscar_ledger_counts' ) ) {
+            $counts = lunara_get_oscar_ledger_counts( $tt );
+            if ( is_array( $counts ) ) {
+                return self::normalize_oscars_summary( $counts, $tt );
+            }
+        }
+
+        return self::empty_oscars_summary();
+    }
+
+    /**
      * Empty normalized pairing for one fixed role.
      *
      * @param string $role Canonical role.
@@ -436,6 +531,7 @@ final class Lunara_Debrief_Contract {
             'film'             => self::empty_film_reference(),
             'editorial_reason' => '',
             'legacy_value'     => '',
+            'oscars'           => self::empty_oscars_summary(),
         );
     }
 
@@ -467,11 +563,17 @@ final class Lunara_Debrief_Contract {
             );
         }
 
+        $normalized_film = self::normalize_film_reference( $film );
+        $oscars          = isset( $pairing['oscars'] ) && is_array( $pairing['oscars'] )
+            ? self::normalize_oscars_summary( $pairing['oscars'], $normalized_film['imdb_title_id'] )
+            : self::empty_oscars_summary();
+
         return array(
             'role'             => $role,
-            'film'             => self::normalize_film_reference( $film ),
+            'film'             => $normalized_film,
             'editorial_reason' => trim( (string) self::first_value( $pairing, array( 'editorial_reason', 'reason', 'note' ) ) ),
             'legacy_value'     => trim( (string) self::first_value( $pairing, array( 'legacy_value' ) ) ),
+            'oscars'           => $oscars,
         );
     }
 
@@ -744,6 +846,7 @@ final class Lunara_Debrief_Contract {
                 'film'             => $film,
                 'editorial_reason' => $reason,
                 'legacy_value'     => $legacy_value,
+                'oscars'           => self::oscars_summary( $film['imdb_title_id'] ),
             );
         }
 
@@ -1081,5 +1184,11 @@ if ( ! function_exists( 'lunara_debrief_is_public_film_reference' ) ) {
 if ( ! function_exists( 'lunara_debrief_get_public_movie_reference' ) ) {
     function lunara_debrief_get_public_movie_reference( $movie_id, $review_id = 0 ) {
         return Lunara_Debrief_Contract::public_movie_reference( $movie_id, $review_id );
+    }
+}
+
+if ( ! function_exists( 'lunara_debrief_get_oscars_summary' ) ) {
+    function lunara_debrief_get_oscars_summary( $imdb_id ) {
+        return Lunara_Debrief_Contract::oscars_summary( $imdb_id );
     }
 }

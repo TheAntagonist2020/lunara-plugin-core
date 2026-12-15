@@ -82,7 +82,12 @@ function register_meta() { return true; }
 function get_option( $name, $default = false ) { unset( $name ); return $default; }
 function update_option() { return true; }
 function flush_rewrite_rules() {}
-function post_type_exists( $post_type ) { return in_array( $post_type, array( 'movie', 'person', 'ledger_entry', 'review' ), true ); }
+function post_type_exists( $post_type ) {
+	if ( 'movie' === $post_type && array_key_exists( 'movie_type', $GLOBALS['lunara_save_test'] ) ) {
+		return (bool) $GLOBALS['lunara_save_test']['movie_type'];
+	}
+	return in_array( $post_type, array( 'movie', 'person', 'ledger_entry', 'review' ), true );
+}
 
 function add_action( $hook, $callback, $priority = 10, $accepted_args = 1 ) {
 	$GLOBALS['lunara_save_test']['hooks'][ $hook ][] = array( $callback, $priority, $accepted_args );
@@ -629,6 +634,41 @@ $form['lunara_score'] = '2.5';
 lunara_save_editor_save( 93, $form, $debrief );
 lunara_save_same( '2.5', (string) get_post_meta( 93, '_lunara_score' ), 'A later Review save in the same process is handled as usual.' );
 lunara_save_same( '101', (string) get_post_meta( 93, 'theme_echo_movie' ), 'A later pasted Debrief is harvested as usual.' );
+
+// 12b. Screening / embargo disclosure renders with a hidden Lunara_Form_Copy
+// textarea, survives nested inline Debrief harvest, stays untouched on reload,
+// and deletes its meta row when deliberately cleared.
+lunara_save_new_review( 95 );
+$form = lunara_save_form( 95 );
+lunara_save_true( array_key_exists( 'lunara_screening_note', $form ), 'Review Controls renders the optional screening disclosure textarea.' );
+lunara_save_true( array_key_exists( 'lunara_screening_note', $form[ Lunara_Form_Copy::REVIEW_CONTROLS ] ?? array() ), 'Review Controls emits a hidden copy for the screening disclosure.' );
+$form['lunara_screening_note'] = "Screened via official press screener (Critic's Preview \\ DFW).";
+lunara_save_editor_save( 95, $form, $debrief );
+lunara_save_same(
+	"Screened via official press screener (Critic's Preview \\ DFW).",
+	(string) get_post_meta( 95, '_lunara_screening_note' ),
+	'Screening disclosure survives nested inline Debrief harvest and slashing intact.'
+);
+lunara_save_same( '101', (string) get_post_meta( 95, 'theme_echo_movie' ), 'Inline Debrief harvest still populates Debrief pairings alongside screening disclosure.' );
+$form_reload   = lunara_save_form( 95 );
+$meta_reloaded = serialize( $GLOBALS['lunara_save_test']['meta'][95] );
+lunara_save_editor_save( 95, $form_reload, get_post( 95 )->post_content );
+lunara_save_same( $meta_reloaded, serialize( $GLOBALS['lunara_save_test']['meta'][95] ), 'An untouched reload save leaves _lunara_screening_note and all other meta unchanged.' );
+$form_reload['lunara_screening_note'] = '';
+lunara_save_editor_save( 95, $form_reload, get_post( 95 )->post_content );
+lunara_save_true( ! array_key_exists( '_lunara_screening_note', $GLOBALS['lunara_save_test']['meta'][95] ), 'Deliberately clearing the screening disclosure deletes _lunara_screening_note.' );
+
+// 12c. Legacy PAIR IT WITH fallback renders full canonical Debrief role labels
+// (Theme Echo, Counter Program, Career Context — no Optional qualifier).
+$GLOBALS['lunara_save_test']['movie_type'] = false;
+ob_start();
+call_user_func( $GLOBALS['lunara_save_test']['meta_boxes']['lunara_debrief_meta']['callback'], get_post( 95 ) );
+$legacy_box_html = (string) ob_get_clean();
+$GLOBALS['lunara_save_test']['movie_type'] = true;
+lunara_save_true( false !== strpos( $legacy_box_html, '<label for="lunara_theme_echo">Theme Echo</label>' ), 'Legacy fallback labels Theme Echo in full.' );
+lunara_save_true( false !== strpos( $legacy_box_html, '<label for="lunara_counter_program">Counter Program</label>' ), 'Legacy fallback labels Counter Program in full.' );
+lunara_save_true( false !== strpos( $legacy_box_html, '<label for="lunara_career_context">Career Context</label>' ), 'Legacy fallback labels Career Context in full without (Optional).' );
+lunara_save_true( false === strpos( $legacy_box_html, 'Context (Optional)' ), 'Legacy fallback drops the outdated Context (Optional) label.' );
 
 // 13. A background autosave of a draft saves the real post. It harvests
 // nothing and leaves the body alone. Checked last: the constant stays.

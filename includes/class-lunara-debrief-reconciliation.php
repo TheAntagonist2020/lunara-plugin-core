@@ -31,6 +31,115 @@ final class Lunara_Debrief_Reconciliation {
     }
 
     /**
+     * Run a read-only backfill audit identifying published Reviews with fewer
+     * than three valid Debrief pairings.
+     *
+     * @param array<string,mixed> $args Census scope (defaults post_status to publish).
+     * @return array<string,mixed>
+     */
+    public static function audit( $args = array() ) {
+        if ( ! class_exists( 'Lunara_Debrief_Migration' ) ) {
+            throw new RuntimeException( 'Lunara Film Debrief migration service is required.' );
+        }
+
+        $args = is_array( $args ) ? $args : array();
+        if ( ! array_key_exists( 'post_status', $args ) || '' === trim( (string) $args['post_status'] ) ) {
+            $args['post_status'] = 'publish';
+        }
+
+        return self::audit_from_census( Lunara_Debrief_Migration::census( $args ) );
+    }
+
+    /**
+     * Build a deterministic published-Review backfill audit purely from a census.
+     *
+     * @param array<string,mixed> $census Census report.
+     * @return array<string,mixed>
+     */
+    public static function audit_from_census( $census ) {
+        if ( ! is_array( $census )
+            || empty( $census['plan_hash'] )
+            || ! isset( $census['reviews'] )
+            || ! is_array( $census['reviews'] )
+        ) {
+            throw new InvalidArgumentException( 'A complete Debrief census report is required.' );
+        }
+
+        $reviews = array_values( $census['reviews'] );
+        usort( $reviews, array( __CLASS__, 'sort_reviews' ) );
+
+        $published_scanned  = 0;
+        $complete_published = 0;
+        $underpaired_counts = array(
+            '0' => 0,
+            '1' => 0,
+            '2' => 0,
+        );
+        $backfill_queue = array();
+
+        foreach ( $reviews as $review ) {
+            if ( ! is_array( $review ) ) {
+                continue;
+            }
+            if ( 'publish' !== (string) ( $review['post_status'] ?? '' ) ) {
+                continue;
+            }
+
+            ++$published_scanned;
+            $pairing = self::pairing_audit_summary( $review );
+            if ( 3 === $pairing['paired_count'] ) {
+                ++$complete_published;
+                continue;
+            }
+
+            $count_key = (string) $pairing['paired_count'];
+            if ( isset( $underpaired_counts[ $count_key ] ) ) {
+                ++$underpaired_counts[ $count_key ];
+            }
+
+            $item                  = self::review_identity( $review );
+            $item['paired_count']  = $pairing['paired_count'];
+            $item['missing_roles'] = $pairing['missing_roles'];
+            $backfill_queue[]      = $item;
+        }
+
+        usort( $backfill_queue, array( __CLASS__, 'sort_reviews' ) );
+
+        $summary = array(
+            'reviews_scanned'              => count( $reviews ),
+            'published_reviews_scanned'    => $published_scanned,
+            'complete_published_reviews'   => $complete_published,
+            'incomplete_published_reviews' => count( $backfill_queue ),
+            'underpaired_by_count'         => $underpaired_counts,
+            'writes_performed'             => 0,
+        );
+
+        $source_plan_hash = (string) $census['plan_hash'];
+        $audit_hash       = hash(
+            'sha256',
+            Lunara_Debrief_Migration::stable_json(
+                array(
+                    'schema'           => self::SCHEMA_VERSION,
+                    'mode'             => 'backfill-audit',
+                    'source_plan_hash' => $source_plan_hash,
+                    'summary'          => $summary,
+                    'backfill_queue'   => $backfill_queue,
+                )
+            )
+        );
+
+        return array(
+            'schema'           => self::SCHEMA_VERSION,
+            'mode'             => 'backfill-audit',
+            'run'              => isset( $census['run'] ) && is_array( $census['run'] ) ? $census['run'] : array(),
+            'source_plan_hash' => $source_plan_hash,
+            'summary'          => $summary,
+            'backfill_queue'   => $backfill_queue,
+            'audit_hash'       => $audit_hash,
+        );
+    }
+
+    /**
      * Convert an existing census into deterministic operator queues.
      *
      * @param array<string,mixed> $census Census report.
@@ -48,11 +157,12 @@ final class Lunara_Debrief_Reconciliation {
         $reviews = array_values( $census['reviews'] );
         usort( $reviews, array( __CLASS__, 'sort_reviews' ) );
 
-        $missing_by_imdb  = array();
-        $auto_migratable  = array();
-        $conflicts        = array();
-        $content_retirement = array();
-        $no_data          = array();
+        $missing_by_imdb      = array();
+        $auto_migratable      = array();
+        $conflicts            = array();
+        $content_retirement   = array();
+        $no_data              = array();
+        $incomplete_published = array();
 
         foreach ( $reviews as $review ) {
             if ( ! is_array( $review ) ) {
@@ -93,6 +203,16 @@ final class Lunara_Debrief_Reconciliation {
             if ( ! empty( $conflict ) ) {
                 $conflicts[] = $conflict;
             }
+
+            if ( 'publish' === $base['post_status'] ) {
+                $pairing = self::pairing_audit_summary( $review );
+                if ( $pairing['paired_count'] < 3 ) {
+                    $underpaired                  = $base;
+                    $underpaired['paired_count']  = $pairing['paired_count'];
+                    $underpaired['missing_roles'] = $pairing['missing_roles'];
+                    $incomplete_published[]       = $underpaired;
+                }
+            }
         }
 
         $missing_movies = self::finalize_missing_movies( $missing_by_imdb );
@@ -100,6 +220,7 @@ final class Lunara_Debrief_Reconciliation {
         usort( $conflicts, array( __CLASS__, 'sort_reviews' ) );
         usort( $content_retirement, array( __CLASS__, 'sort_reviews' ) );
         usort( $no_data, array( __CLASS__, 'sort_reviews' ) );
+        usort( $incomplete_published, array( __CLASS__, 'sort_reviews' ) );
 
         $source_missing    = 0;
         $companion_missing = 0;
@@ -119,6 +240,7 @@ final class Lunara_Debrief_Reconciliation {
             'conflict_reviews'             => count( $conflicts ),
             'content_retirement_reviews'   => count( $content_retirement ),
             'no_data_reviews'              => count( $no_data ),
+            'incomplete_published_reviews' => count( $incomplete_published ),
             'unique_missing_movies'        => count( $missing_movies ),
             'missing_reference_occurrences' => $source_missing + $companion_missing,
             'missing_source_occurrences'   => $source_missing,
@@ -128,11 +250,12 @@ final class Lunara_Debrief_Reconciliation {
         );
 
         $queues = array(
-            'missing_movies'     => $missing_movies,
-            'conflicts'          => $conflicts,
-            'auto_migratable'    => $auto_migratable,
-            'content_retirement' => $content_retirement,
-            'no_data'            => $no_data,
+            'missing_movies'       => $missing_movies,
+            'conflicts'            => $conflicts,
+            'auto_migratable'      => $auto_migratable,
+            'content_retirement'   => $content_retirement,
+            'no_data'              => $no_data,
+            'incomplete_published' => $incomplete_published,
         );
 
         $source_plan_hash = (string) $census['plan_hash'];
@@ -406,5 +529,66 @@ final class Lunara_Debrief_Reconciliation {
         $right_key = 'reviewed_film' === ( $right['lane'] ?? '' ) ? 'reviewed_film' : (string) ( $right['role'] ?? '' );
 
         return ( $order[ $left_key ] ?? 99 ) <=> ( $order[ $right_key ] ?? 99 );
+    }
+
+    /**
+     * Count distinct, valid, non-self-paired Debrief roles purely from one
+     * census Review row without touching WordPress post or meta APIs.
+     *
+     * @param array<string,mixed> $review Census Review report.
+     * @return array{paired_count:int,missing_roles:array<int,string>}
+     */
+    private static function pairing_audit_summary( $review ) {
+        $roles             = isset( $review['roles'] ) && is_array( $review['roles'] ) ? $review['roles'] : array();
+        $reviewed          = isset( $review['reviewed_film'] ) && is_array( $review['reviewed_film'] ) ? $review['reviewed_film'] : array();
+        $reviewed_resolved = isset( $reviewed['resolved_film'] ) && is_array( $reviewed['resolved_film'] ) ? $reviewed['resolved_film'] : array();
+        $reviewed_movie_id = absint( $reviewed_resolved['movie_id'] ?? 0 );
+        $reviewed_imdb_id  = Lunara_Debrief_Contract::normalize_imdb_title_id(
+            $reviewed['normalized_imdb'] ?? ( $reviewed_resolved['imdb_title_id'] ?? '' )
+        );
+
+        $paired_count   = 0;
+        $missing_roles  = array();
+        $seen_movie_ids = array();
+        $seen_imdb_ids  = array();
+
+        foreach ( array_keys( Lunara_Debrief_Contract::roles() ) as $role ) {
+            $role_report = isset( $roles[ $role ] ) && is_array( $roles[ $role ] ) ? $roles[ $role ] : array();
+            $role_issues = (array) ( $role_report['issue_codes'] ?? array() );
+
+            if ( array_key_exists( 'projected_film', $role_report ) ) {
+                $projected_film = is_array( $role_report['projected_film'] ) ? $role_report['projected_film'] : array();
+                $movie_id       = absint( $projected_film['movie_id'] ?? 0 );
+                $imdb_id        = Lunara_Debrief_Contract::normalize_imdb_title_id( $projected_film['imdb_title_id'] ?? '' );
+                $reason         = trim( (string) ( $role_report['projected_reason'] ?? '' ) );
+            } else {
+                $current  = isset( $role_report['current'] ) && is_array( $role_report['current'] ) ? $role_report['current'] : array();
+                $cur_film = isset( $current['film'] ) && is_array( $current['film'] ) ? $current['film'] : array();
+                $movie_id = absint( $current['movie_id'] ?? 0 );
+                $imdb_id  = Lunara_Debrief_Contract::normalize_imdb_title_id( $cur_film['imdb_title_id'] ?? '' );
+                $reason   = trim( (string) ( $current['reason'] ?? '' ) );
+            }
+
+            $is_renderable = $movie_id > 0 && ! in_array( 'unrenderable_movie', $role_issues, true );
+            $self_paired   = ( $movie_id > 0 && $reviewed_movie_id > 0 && $movie_id === $reviewed_movie_id )
+                || ( '' !== $imdb_id && '' !== $reviewed_imdb_id && $imdb_id === $reviewed_imdb_id );
+            $duplicate     = ( $movie_id > 0 && isset( $seen_movie_ids[ $movie_id ] ) )
+                || ( '' !== $imdb_id && isset( $seen_imdb_ids[ $imdb_id ] ) );
+
+            if ( $is_renderable && '' !== $reason && ! $self_paired && ! $duplicate ) {
+                ++$paired_count;
+                $seen_movie_ids[ $movie_id ] = true;
+                if ( '' !== $imdb_id ) {
+                    $seen_imdb_ids[ $imdb_id ] = true;
+                }
+            } else {
+                $missing_roles[] = $role;
+            }
+        }
+
+        return array(
+            'paired_count'  => $paired_count,
+            'missing_roles' => $missing_roles,
+        );
     }
 }

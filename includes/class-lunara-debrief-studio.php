@@ -14,6 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once __DIR__ . '/class-lunara-debrief-contract.php';
+require_once __DIR__ . '/class-lunara-review-readiness.php';
 require_once __DIR__ . '/class-lunara-form-copy.php';
 
 final class Lunara_Debrief_Studio {
@@ -784,6 +785,22 @@ final class Lunara_Debrief_Studio {
             echo '</p>';
         }
 
+        $press = Lunara_Review_Readiness::evaluate( $review_id, array( 'debrief_record' => $record ) );
+        echo '<div class="lunara-debrief-press-readiness is-' . ( $press['ready'] ? 'ready' : 'attention' ) . '" data-lunara-debrief-press-readiness>';
+        echo '<div class="lunara-debrief-press-readiness-head">';
+        echo '<strong>' . esc_html__( 'Press & Debrief Readiness', 'lunara-core' ) . '</strong>';
+        echo '<span>' . esc_html( sprintf( __( '%1$d of %2$d required checks ready', 'lunara-core' ), $press['passed_required'], $press['total_required'] ) ) . '</span>';
+        echo '</div>';
+        echo '<ul class="lunara-debrief-press-readiness-list">';
+        foreach ( $press['checks'] as $check ) {
+            echo '<li class="is-' . esc_attr( $check['status'] ) . '" data-check="' . esc_attr( $check['key'] ) . '">';
+            echo '<strong>' . esc_html( $check['label'] ) . ':</strong> ';
+            echo esc_html( $check['summary'] );
+            echo '</li>';
+        }
+        echo '</ul>';
+        echo '</div>';
+
         echo self::pairing_preview_html( $review_id, $record['pairings'] );
         echo '<p class="description lunara-debrief-preview-caption">' . esc_html__( 'This preview reflects saved fields. Update the Review to refresh it.', 'lunara-core' ) . '</p>';
         echo '</div>';
@@ -902,14 +919,17 @@ final class Lunara_Debrief_Studio {
             }
         }
 
-        $counts = isset( $enriched['counts'] ) && is_array( $enriched['counts'] )
-            ? $enriched['counts']
-            : array( 'noms' => 0, 'wins' => 0 );
-        if ( ! isset( $enriched['counts'] ) && '' !== $imdb_id && function_exists( 'lunara_get_oscar_ledger_counts' ) ) {
-            $counts = lunara_get_oscar_ledger_counts( $imdb_id );
+        $oscars = isset( $pairing['oscars'] ) && is_array( $pairing['oscars'] )
+            ? $pairing['oscars']
+            : Lunara_Debrief_Contract::empty_oscars_summary();
+        if ( empty( $oscars['available'] ) && '' !== $imdb_id ) {
+            $oscars = Lunara_Debrief_Contract::oscars_summary( $imdb_id );
         }
-        $noms = absint( $counts['noms'] ?? 0 );
-        $wins = absint( $counts['wins'] ?? 0 );
+        if ( empty( $oscars['available'] ) && isset( $enriched['counts'] ) && is_array( $enriched['counts'] ) ) {
+            $oscars = Lunara_Debrief_Contract::normalize_oscars_summary( $enriched['counts'], $imdb_id );
+        }
+        $noms = absint( $oscars['nominations'] ?? 0 );
+        $wins = absint( $oscars['wins'] ?? 0 );
 
         $title_href = '' !== $internal ? $internal : ( '' !== $permalink ? $permalink : $imdb_href );
         $link_type  = '';
@@ -953,7 +973,12 @@ final class Lunara_Debrief_Studio {
             echo '<span class="lunara-pair-preview-chip">' . esc_html__( 'Poster ready', 'lunara-core' ) . '</span>';
         }
         if ( $noms > 0 ) {
-            echo '<span class="lunara-pair-preview-chip">' . esc_html( sprintf( __( 'Oscar Ledger: %1$d noms / %2$d wins', 'lunara-core' ), $noms, $wins ) ) . '</span>';
+            $oscars_label = sprintf( __( 'Oscar Ledger: %1$d noms / %2$d wins', 'lunara-core' ), $noms, $wins );
+            if ( ! empty( $oscars['url'] ) ) {
+                echo '<a class="lunara-pair-preview-chip" href="' . esc_url( $oscars['url'] ) . '" target="_blank" rel="noopener noreferrer">' . esc_html( $oscars_label ) . '</a>';
+            } else {
+                echo '<span class="lunara-pair-preview-chip">' . esc_html( $oscars_label ) . '</span>';
+            }
         } elseif ( '' !== $imdb_id ) {
             echo '<span class="lunara-pair-preview-chip is-muted">' . esc_html__( 'No Oscar Ledger data', 'lunara-core' ) . '</span>';
         }

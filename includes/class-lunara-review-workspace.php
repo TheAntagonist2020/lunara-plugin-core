@@ -9,6 +9,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/class-lunara-review-readiness.php';
+
 /**
  * Consolidate Review-owned tools without changing their storage or save hooks.
  */
@@ -25,7 +27,7 @@ final class Lunara_Review_Workspace {
 	 * Render a progressively enhanced shell after the Review body editor.
 	 *
 	 * The existing meta boxes remain untouched when JavaScript is unavailable.
-	 * The editor script moves only known Lunara-owned boxes into the shell.
+	 * The editor script moves only known Lunara Film boxes into the shell.
 	 *
 	 * @param WP_Post $post Current post.
 	 */
@@ -33,6 +35,38 @@ final class Lunara_Review_Workspace {
 		if ( ! ( $post instanceof WP_Post ) || 'review' !== $post->post_type || ! current_user_can( 'edit_post', $post->ID ) ) {
 			return;
 		}
+
+		$readiness_overrides = array();
+		if ( isset( $post->post_content ) ) {
+			$readiness_overrides['post_content'] = (string) $post->post_content;
+		}
+		$readiness         = Lunara_Review_Readiness::evaluate( $post->ID, $readiness_overrides );
+		$debrief_record    = Lunara_Debrief_Contract::record_from_review( $post->ID );
+		$reviewed_movie_id = absint( $debrief_record['reviewed_film']['movie_id'] ?? 0 );
+		$reviewed_imdb_id  = (string) ( $debrief_record['reviewed_film']['imdb_title_id'] ?? '' );
+		$readiness_state   = $readiness['ready'] ? 'ready' : 'attention';
+		$readiness_badge   = $readiness['ready']
+			? sprintf(
+				/* translators: 1: passed checks, 2: total required checks. */
+				__( '%1$d / %2$d Ready', 'lunara-core' ),
+				$readiness['passed_required'],
+				$readiness['total_required']
+			)
+			: sprintf(
+				/* translators: 1: passed checks, 2: total required checks. */
+				__( '%1$d / %2$d Complete', 'lunara-core' ),
+				$readiness['passed_required'],
+				$readiness['total_required']
+			);
+		$readiness_headline = $readiness['ready']
+			? __( 'Ready for Lunara Film press publication.', 'lunara-core' )
+			: __( 'Complete all four press-readiness checks before publishing.', 'lunara-core' );
+
+		$jump_labels = array(
+			'debrief' => __( 'Open Debrief', 'lunara-core' ),
+			'editor'  => __( 'Edit copy', 'lunara-core' ),
+			'details' => __( 'Open Details', 'lunara-core' ),
+		);
 
 		$tabs = array(
 			'intake'  => array(
@@ -45,7 +79,7 @@ final class Lunara_Review_Workspace {
 			),
 			'debrief' => array(
 				'label'       => __( 'Debrief', 'lunara-core' ),
-				'description' => __( 'Curate the Echo, Counter, and Context.', 'lunara-core' ),
+				'description' => __( 'Curate the Theme Echo, Counter Program, and Career Context.', 'lunara-core' ),
 			),
 			'images'   => array(
 				'label'       => __( 'Images', 'lunara-core' ),
@@ -67,6 +101,50 @@ final class Lunara_Review_Workspace {
 				<span><?php esc_html_e( 'Classic Editor preserved', 'lunara-core' ); ?></span>
 				<span><?php esc_html_e( 'Automatic parsing active', 'lunara-core' ); ?></span>
 				<span><?php esc_html_e( 'No content migration', 'lunara-core' ); ?></span>
+			</div>
+
+			<div
+				class="lunara-review-readiness is-<?php echo esc_attr( $readiness_state ); ?>"
+				data-lunara-review-readiness
+				data-state="<?php echo esc_attr( $readiness_state ); ?>"
+				data-min-words="<?php echo esc_attr( (string) Lunara_Review_Readiness::MIN_WORDS ); ?>"
+				data-reviewed-movie-id="<?php echo esc_attr( (string) $reviewed_movie_id ); ?>"
+				data-reviewed-imdb-id="<?php echo esc_attr( $reviewed_imdb_id ); ?>"
+				role="region"
+				aria-label="<?php esc_attr_e( 'Press and Debrief Readiness', 'lunara-core' ); ?>"
+			>
+				<div class="lunara-review-readiness__head">
+					<div>
+						<span class="lunara-review-readiness__eyebrow"><?php esc_html_e( 'Press & Debrief Readiness', 'lunara-core' ); ?></span>
+						<strong class="lunara-review-readiness__headline" data-lunara-readiness-headline><?php echo esc_html( $readiness_headline ); ?></strong>
+					</div>
+					<span class="lunara-review-readiness__badge is-<?php echo esc_attr( $readiness_state ); ?>" data-lunara-readiness-badge aria-live="polite"><?php echo esc_html( $readiness_badge ); ?></span>
+				</div>
+				<ul class="lunara-review-readiness__list">
+					<?php foreach ( $readiness['checks'] as $check ) : ?>
+						<?php
+						$target_tab = (string) ( $check['target_tab'] ?? '' );
+						$jump_label = isset( $jump_labels[ $target_tab ] ) ? $jump_labels[ $target_tab ] : '';
+						?>
+						<li
+							class="lunara-review-readiness__item is-<?php echo esc_attr( $check['status'] ); ?>"
+							data-lunara-readiness-item="<?php echo esc_attr( $check['key'] ); ?>"
+							data-status="<?php echo esc_attr( $check['status'] ); ?>"
+							data-required="<?php echo $check['required'] ? '1' : '0'; ?>"
+						>
+							<span class="lunara-review-readiness__indicator" aria-hidden="true"></span>
+							<div class="lunara-review-readiness__body">
+								<strong><?php echo esc_html( $check['label'] ); ?></strong>
+								<span class="lunara-review-readiness__summary" data-lunara-readiness-summary><?php echo esc_html( $check['summary'] ); ?></span>
+							</div>
+							<?php if ( '' !== $jump_label ) : ?>
+								<button type="button" class="lunara-review-readiness__jump" data-lunara-readiness-jump="<?php echo esc_attr( $target_tab ); ?>">
+									<?php echo esc_html( $jump_label ); ?>
+								</button>
+							<?php endif; ?>
+						</li>
+					<?php endforeach; ?>
+				</ul>
 			</div>
 
 			<div class="lunara-review-workspace__tabs" role="tablist" aria-label="<?php esc_attr_e( 'Review Studio sections', 'lunara-core' ); ?>">
