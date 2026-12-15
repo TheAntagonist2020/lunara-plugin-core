@@ -272,12 +272,16 @@ final class Lunara_Debrief_Studio {
 
         $options = '<option value="">' . esc_html__( 'No film selected', 'lunara-core' ) . '</option>';
         if ( ! empty( $choice ) ) {
-            $options .= '<option value="' . esc_attr( $choice['id'] ) . '" selected>' . esc_html( $choice['label'] ) . '</option>';
+            $options .= '<option value="' . esc_attr( $choice['id'] ) . '"'
+                . ' data-status="' . esc_attr( (string) $choice['status'] ) . '"'
+                . ' data-imdb-id="' . esc_attr( (string) $choice['imdb_title_id'] ) . '"'
+                . ' data-public="' . ( ! empty( $choice['public'] ) ? '1' : '0' ) . '"'
+                . ' selected>' . esc_html( $choice['label'] ) . '</option>';
         } elseif ( $movie_id ) {
             // Show a stored link the box cannot name, so the editor sees
             // it. The readiness check reports it.
             /* translators: %d: post ID. */
-            $options .= '<option value="' . esc_attr( $movie_id ) . '" selected>' . esc_html( sprintf( __( 'Missing Film Dossier #%d', 'lunara-core' ), $movie_id ) ) . '</option>';
+            $options .= '<option value="' . esc_attr( $movie_id ) . '" data-status="missing" data-imdb-id="" data-public="0" selected>' . esc_html( sprintf( __( 'Missing Film Dossier #%d', 'lunara-core' ), $movie_id ) ) . '</option>';
         }
 
         echo '<label class="lunara-debrief-label" for="' . esc_attr( $id ) . '">' . esc_html( $field['label'] ) . '</label>';
@@ -321,6 +325,7 @@ final class Lunara_Debrief_Studio {
             'year'          => (string) $film['year'],
             'imdb_title_id' => (string) $film['imdb_title_id'],
             'status'        => $status,
+            'public'        => Lunara_Debrief_Contract::is_public_film_reference( $movie_id ),
             'label'         => $label,
         );
     }
@@ -817,10 +822,12 @@ final class Lunara_Debrief_Studio {
      * @return string
      */
     public static function pairing_preview_html( $review_id, $pairings ) {
-        $review_id = absint( $review_id );
-        $by_role   = array();
+        $review_id       = absint( $review_id );
+        $by_role         = array();
+        $oscars_resolved = array();
 
         foreach ( is_array( $pairings ) ? $pairings : array() as $key => $pairing ) {
+            $had_oscars = is_array( $pairing ) && isset( $pairing['oscars'] ) && is_array( $pairing['oscars'] );
             if ( ! is_array( $pairing ) ) {
                 $pairing = array( 'legacy_value' => (string) $pairing );
             }
@@ -845,8 +852,9 @@ final class Lunara_Debrief_Studio {
                 }
             }
 
-            $normalized['film'] = $film;
-            $by_role[ $role ]    = $normalized;
+            $normalized['film']       = $film;
+            $by_role[ $role ]         = $normalized;
+            $oscars_resolved[ $role ] = $had_oscars && '' !== (string) ( $film['imdb_title_id'] ?? '' );
         }
 
         foreach ( array_keys( Lunara_Debrief_Contract::roles() ) as $role ) {
@@ -863,7 +871,7 @@ final class Lunara_Debrief_Studio {
         echo '</div>';
         echo '<div class="lunara-pair-preview-grid">';
         foreach ( Lunara_Debrief_Contract::roles() as $role => $definition ) {
-            self::render_rich_pairing_card( $review_id, $definition['label'], $by_role[ $role ] );
+            self::render_rich_pairing_card( $review_id, $definition['label'], $by_role[ $role ], ! empty( $oscars_resolved[ $role ] ) );
         }
         echo '</div>';
         echo '</div>';
@@ -873,11 +881,12 @@ final class Lunara_Debrief_Studio {
     /**
      * Render one rich pairing card using only local data and optional helpers.
      *
-     * @param int                 $review_id Review ID.
-     * @param string              $role_label Human role label.
-     * @param array<string,mixed> $pairing Normalized pairing.
+     * @param int                 $review_id       Review ID.
+     * @param string              $role_label      Human role label.
+     * @param array<string,mixed> $pairing         Normalized pairing.
+     * @param bool                $oscars_resolved Whether pairing already resolved oscars_summary() for its IMDb ID.
      */
-    private static function render_rich_pairing_card( $review_id, $role_label, $pairing ) {
+    private static function render_rich_pairing_card( $review_id, $role_label, $pairing, $oscars_resolved = false ) {
         $film      = $pairing['film'];
         $movie_id  = absint( $film['movie_id'] ?? 0 );
         $raw       = self::pairing_display_value( $pairing );
@@ -922,7 +931,7 @@ final class Lunara_Debrief_Studio {
         $oscars = isset( $pairing['oscars'] ) && is_array( $pairing['oscars'] )
             ? $pairing['oscars']
             : Lunara_Debrief_Contract::empty_oscars_summary();
-        if ( empty( $oscars['available'] ) && '' !== $imdb_id ) {
+        if ( ! $oscars_resolved && empty( $oscars['available'] ) && '' !== $imdb_id ) {
             $oscars = Lunara_Debrief_Contract::oscars_summary( $imdb_id );
         }
         if ( empty( $oscars['available'] ) && isset( $enriched['counts'] ) && is_array( $enriched['counts'] ) ) {
@@ -972,7 +981,7 @@ final class Lunara_Debrief_Studio {
         if ( '' !== $poster ) {
             echo '<span class="lunara-pair-preview-chip">' . esc_html__( 'Poster ready', 'lunara-core' ) . '</span>';
         }
-        if ( $noms > 0 ) {
+        if ( $noms > 0 || $wins > 0 ) {
             $oscars_label = sprintf( __( 'Oscar Ledger: %1$d noms / %2$d wins', 'lunara-core' ), $noms, $wins );
             if ( ! empty( $oscars['url'] ) ) {
                 echo '<a class="lunara-pair-preview-chip" href="' . esc_url( $oscars['url'] ) . '" target="_blank" rel="noopener noreferrer">' . esc_html( $oscars_label ) . '</a>';

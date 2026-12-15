@@ -514,4 +514,73 @@ $render_reconcile->invoke( null, $pack, 'summary' );
 $reconcile_output = implode( "\n", WP_CLI::$lines );
 lunara_reconciliation_assert_true( false !== strpos( $reconcile_output, 'Published Reviews needing backfill (<3 pairings): 4' ), 'CLI reconcile summary must surface published Reviews needing backfill.' );
 
+// F5 Parity: stale legacy draft meta alongside 3 valid published relational pairings must evaluate 3/3 complete,
+// synthetic current.film.public_renderable=false must fail even when issue_codes is omitted,
+// double-fault duplicate identity after an empty reason matches Lunara_Review_Readiness::evaluate(),
+// and NBSP-only editorial reasons fail.
+$parity_census = array(
+    'run'       => array( 'generated_at_utc' => '2026-12-15T21:00:00Z' ),
+    'reviews'   => array(
+        // Valid published relational movie 21 + stale legacy draft issue_codes=['relation_legacy_conflict', 'unrenderable_movie'] -> 3/3 complete.
+        array(
+            'review_id'      => 301,
+            'post_status'    => 'publish',
+            'post_title'     => 'Published Relational With Stale Legacy Draft',
+            'source_hash'    => hash( 'sha256', '301' ),
+            'classification' => 'manual_review_conflict',
+            'reviewed_film'  => array( 'normalized_imdb' => 'tt0000301' ),
+            'roles'          => array(
+                'theme_echo'      => array(
+                    'role'             => 'theme_echo',
+                    'current'          => array(
+                        'movie_id' => 21,
+                        'film'     => array( 'movie_id' => 21, 'imdb_title_id' => 'tt0000021', 'public_renderable' => true ),
+                        'reason'   => 'Theme reason.',
+                    ),
+                    'projected_film'   => array( 'movie_id' => 21, 'imdb_title_id' => 'tt0000021' ),
+                    'projected_reason' => 'Theme reason.',
+                    'issue_codes'      => array( 'relation_legacy_conflict', 'unrenderable_movie' ),
+                ),
+                'counter_program' => $projected_role( 'counter_program', 22, 'tt0000022', 'Counter reason.' ),
+                'career_context'  => $projected_role( 'career_context', 23, 'tt0000023', 'Career reason.' ),
+            ),
+        ),
+        // Synthetic census omitting projected_film & issue_codes with current.film.public_renderable=false -> 2/3 incomplete.
+        array(
+            'review_id'      => 302,
+            'post_status'    => 'publish',
+            'post_title'     => 'Synthetic Unrenderable Current Film',
+            'source_hash'    => hash( 'sha256', '302' ),
+            'classification' => 'incomplete_debrief',
+            'reviewed_film'  => array( 'normalized_imdb' => 'tt0000302' ),
+            'roles'          => array(
+                'theme_echo'      => array( 'current' => array( 'movie_id' => 21, 'reason' => 'R1', 'film' => array( 'imdb_title_id' => 'tt0000021', 'public_renderable' => true ) ) ),
+                'counter_program' => array( 'current' => array( 'movie_id' => 22, 'reason' => 'R2', 'film' => array( 'imdb_title_id' => 'tt0000022', 'public_renderable' => true ) ) ),
+                'career_context'  => array( 'current' => array( 'movie_id' => 24, 'reason' => 'R3', 'film' => array( 'imdb_title_id' => 'tt0000024', 'public_renderable' => false ) ) ),
+            ),
+        ),
+        // Double-fault: Role 1 has movie 21 with NBSP-only reason, Role 2 duplicates movie 21 with valid reason, Role 3 valid -> 1/3 (matches Readiness).
+        array(
+            'review_id'      => 303,
+            'post_status'    => 'publish',
+            'post_title'     => 'NBSP Reason And Duplicate Identity',
+            'source_hash'    => hash( 'sha256', '303' ),
+            'classification' => 'duplicate_companion',
+            'reviewed_film'  => array( 'normalized_imdb' => 'tt0000303' ),
+            'roles'          => array(
+                'theme_echo'      => $projected_role( 'theme_echo', 21, 'tt0000021', "\u{00A0}\u{00A0}\u{200B}" ),
+                'counter_program' => $projected_role( 'counter_program', 21, 'tt0000021', 'Duplicate film with reason.' ),
+                'career_context'  => $projected_role( 'career_context', 23, 'tt0000023', 'Valid career reason.' ),
+            ),
+        ),
+    ),
+    'plan_hash' => hash( 'sha256', 'parity-plan' ),
+);
+$parity_audit = Lunara_Debrief_Reconciliation::audit_from_census( $parity_census );
+lunara_reconciliation_assert_same( 1, $parity_audit['summary']['complete_published_reviews'], 'Published Review 301 with 3 valid published relational pairings and stale legacy draft meta must count as complete.' );
+lunara_reconciliation_assert_same( array( 302, 303 ), array_column( $parity_audit['backfill_queue'], 'review_id' ), 'Only Reviews 302 and 303 belong in the backfill queue.' );
+lunara_reconciliation_assert_same( array( 'career_context' ), $parity_audit['backfill_queue'][0]['missing_roles'], 'Synthetic current.film.public_renderable=false must flag Career Context even without issue_codes.' );
+lunara_reconciliation_assert_same( 1, $parity_audit['backfill_queue'][1]['paired_count'], 'Double-fault NBSP reason + duplicate film must count strictly 1 valid pairing (matching Readiness).' );
+lunara_reconciliation_assert_same( array( 'theme_echo', 'counter_program' ), $parity_audit['backfill_queue'][1]['missing_roles'], 'Both Theme Echo (NBSP reason) and Counter Program (duplicate movie 21) must be flagged.' );
+
 echo "Debrief reconciliation regression checks passed.\n";

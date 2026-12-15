@@ -24,6 +24,7 @@ $GLOBALS['lunara_readiness_test'] = array(
 		12 => array( 'post_type' => 'movie', 'post_status' => 'publish', 'post_title' => 'Counter Companion', 'post_content' => '' ),
 		13 => array( 'post_type' => 'movie', 'post_status' => 'publish', 'post_title' => 'Career Companion', 'post_content' => '' ),
 		14 => array( 'post_type' => 'movie', 'post_status' => 'draft', 'post_title' => 'Draft Companion', 'post_content' => '' ),
+		17 => array( 'post_type' => 'movie', 'post_status' => 'publish', 'post_title' => 'Duplicate IMDb Companion', 'post_content' => '' ),
 		90 => array( 'post_type' => 'review', 'post_status' => 'publish', 'post_title' => 'Ready Review', 'post_content' => '' ),
 		91 => array( 'post_type' => 'review', 'post_status' => 'publish', 'post_title' => 'Incomplete Review', 'post_content' => '<p>Too short.</p>' ),
 		92 => array( 'post_type' => 'review', 'post_status' => 'future', 'post_title' => 'Scheduled Review', 'post_content' => '<p>Scheduled short draft.</p>' ),
@@ -35,6 +36,7 @@ $GLOBALS['lunara_readiness_test'] = array(
 		12 => array( 'imdb_title_id' => 'tt0000012', 'release_year' => '2016' ),
 		13 => array( 'imdb_title_id' => 'tt0000013', 'release_year' => '2011' ),
 		14 => array( 'imdb_title_id' => 'tt0000014', 'release_year' => '2025' ),
+		17 => array( 'imdb_title_id' => 'tt0000011', 'release_year' => '2020' ),
 		90 => array(
 			'_lunara_score'         => '0',
 			'_lunara_year'          => '2026',
@@ -223,23 +225,52 @@ readiness_same( 'fail', $report_299['checks']['word_count']['status'], '299 word
 $plain_debrief = readiness_words( 300 ) . "\n\nLUNARA FILM DEBRIEF\nTheme Echo: " . readiness_words( 40 );
 readiness_same( 300, Lunara_Review_Readiness::count_words( $plain_debrief ), 'Plain-text LUNARA FILM DEBRIEF line must be stripped before counting words.' );
 
-// 3. Score validation: 0.0–5.0 in 0.5 steps; '0' and '0.0' are valid.
-foreach ( array( '0', '0.0', '0.5', '1', '1.5', '2.0', '3.5', '4', '4.5', '5', '5.0' ) as $valid_score ) {
-	$res = Lunara_Review_Readiness::validate_score( $valid_score );
-	readiness_true( $res['valid'], "Score '{$valid_score}' must be valid." );
+// Additional inline Debrief variants, mid-sentence prose preservation, invalid UTF-8 resilience,
+// HTML5 script/style closing whitespace, enclosing shortcodes, and comparison operators in prose.
+$debrief_tail = '<p>Theme Echo: ' . readiness_words( 400 ) . '</p>';
+foreach ( array(
+	'<h2>The Lunara Film Debrief</h2>',
+	'<p><strong>THE LUNARA FILM DEBRIEF</strong></p>',
+	'<p><strong>LUNARA DEBRIEF:</strong></p>',
+	'<em>LUNARA DEBRIEF</em>',
+	'<p>LUNARA DEBRIEF<br>Theme Echo: ' . readiness_words( 400 ) . '</p>',
+	'<p>The Lunara Film Debrief:<br />Theme Echo: ' . readiness_words( 400 ) . '</p>',
+	"\nTHE LUNARA FILM DEBRIEF\nTheme Echo: " . readiness_words( 400 ),
+	"\nLUNARA DEBRIEF:\nTheme Echo: " . readiness_words( 400 ),
+) as $variant ) {
+	readiness_same( 200, Lunara_Review_Readiness::count_words( '<p>' . readiness_words( 200 ) . '</p>' . $variant . $debrief_tail ), 'Inline Debrief variant must be stripped before word counting: ' . substr( $variant, 0, 40 ) );
 }
-foreach ( array( '', '   ', '-0.5', '-1', '5.5', '6', '3.25', '2.7', '4.5/5', 'four', 'NaN' ) as $bad_score ) {
-	$res = Lunara_Review_Readiness::validate_score( $bad_score );
-	readiness_true( ! $res['valid'], "Score '{$bad_score}' must be rejected." );
-}
+readiness_same( 2, Lunara_Review_Readiness::count_words( '<p>Intro line.<br>LUNARA DEBRIEF<br>Theme Echo: ' . readiness_words( 40 ) . '</p>' ), 'Shift+Enter inline Debrief after intro text keeps only the intro text.' );
+readiness_same( 12, Lunara_Review_Readiness::count_words( '<p>In this review, the Lunara Film Debrief pairings highlight the director\'s range.</p>' ), 'Mid-sentence prose mentioning the Lunara Film Debrief must not be truncated.' );
 
-// 4. IMDb ID validation: 6-10 digits valid, 5 or 11 digits invalid.
-foreach ( array( 'tt123456', 'tt1234567', 'tt1234567890', 'https://www.imdb.com/title/TT1234567890/' ) as $valid_imdb ) {
+$bad_utf8_body = '<p>The director' . "\x92" . 's cut ' . "\xFF" . readiness_words( 297 ) . "</p>\n<h2>The Lunara Film Debrief</h2><p>" . readiness_words( 50 ) . '</p>';
+readiness_same( 300, Lunara_Review_Readiness::count_words( $bad_utf8_body ), 'Invalid UTF-8 / Windows-1252 bytes must be scrubbed cleanly without collapsing word count or bypassing Debrief stripping.' );
+
+readiness_same( 2, Lunara_Review_Readiness::count_words( "<p>Two words</p><script>var leak = 'five extra words';</script ><style>body { content: 'more words'; }</style\n>" ), 'HTML5 script and style closing tags with whitespace must still be stripped.' );
+readiness_same( 3, Lunara_Review_Readiness::count_words( '[caption id="attachment_1"]Five words inside a caption[/caption][embed]https://example.test/watch[/embed][lunara_debrief]Hidden debrief words[/lunara_debrief]<p>Three prose words.</p>' ), 'Enclosing shortcodes must have their inner content excluded from prose word count.' );
+readiness_same( 6, Lunara_Review_Readiness::count_words( '<p>Score < 3 and > 1 in theaters</p>' ), 'Comparison operators in prose must keep surrounding words intact.' );
+
+// 3. Score validation: exact 0.0–5.0 in 0.5 steps; reject booleans, NUL bytes, non-scalars, and epsilon drift.
+foreach ( array( '0', '0.0', '0.00', '0.5', '0.50', '1', '1.5', '2.0', '2.5', '3.5', '4', '4.5', '5', '5.0', ' 3.5 ', 0, 0.0, 4.5, 5 ) as $valid_score ) {
+	$res = Lunara_Review_Readiness::validate_score( $valid_score );
+	readiness_true( $res['valid'], 'Score ' . var_export( $valid_score, true ) . ' must be valid.' );
+}
+foreach ( array( '', '   ', null, true, false, array(), new stdClass(), '-0', '-0.5', '-1', '5.5', '6', '3.25', '2.7', '3.500004', '3.500001', '0.000001', '4.999999', '2.499996', '3.50000000001', "3.5\0", '1e0', '3/5', '4.5/5', 'four', 'NaN', '.5', '5.' ) as $bad_score ) {
+	$res = Lunara_Review_Readiness::validate_score( $bad_score );
+	readiness_true( ! $res['valid'], 'Score ' . var_export( $bad_score, true ) . ' must be rejected.' );
+}
+$bool_score_eval = Lunara_Review_Readiness::evaluate( 90, array( 'score' => true ) );
+readiness_true( ! $bool_score_eval['checks']['score']['passed'] && ! $bool_score_eval['ready'], 'Boolean true score override must fail readiness evaluation.' );
+
+// 4. IMDb ID validation: strict bare tt\d{6,10} or canonical imdb.com/title/ URL only.
+foreach ( array( 'tt123456', 'tt1234567', 'tt1234567890', ' tt1234567 ', 'https://www.imdb.com/title/TT1234567890/', 'http://m.imdb.com/title/tt1234567?ref_=fn_al_tt_1', 'https://imdb.com/title/tt1234567/reference/' ) as $valid_imdb ) {
 	readiness_true( Lunara_Review_Readiness::validate_imdb_id( $valid_imdb )['valid'], "IMDb '{$valid_imdb}' must be valid." );
 }
-foreach ( array( '', 'tt12345', 'tt12345678901', 'nm1234567', 'invalid' ) as $bad_imdb ) {
-	readiness_true( ! Lunara_Review_Readiness::validate_imdb_id( $bad_imdb )['valid'], "IMDb '{$bad_imdb}' must be rejected." );
+foreach ( array( '', '   ', null, true, false, array(), new stdClass(), 'tt12345', 'tt12345678901', 'nm1234567', 'invalid', 'tt1234567 extra garbage', 'tt1234567 tt7654321', 'https://evil.test/tt1234567', 'https://evil.imdb.com/title/tt1234567', 'javascript:alert(1)//tt1234567', 'see tt1234567 soon', "tt1234567\0" ) as $bad_imdb ) {
+	readiness_true( ! Lunara_Review_Readiness::validate_imdb_id( $bad_imdb )['valid'], 'IMDb ' . var_export( $bad_imdb, true ) . ' must be rejected.' );
 }
+$garbage_imdb_eval = Lunara_Review_Readiness::evaluate( 90, array( 'imdb_id' => 'tt1234567 extra garbage' ) );
+readiness_true( ! $garbage_imdb_eval['checks']['imdb_id']['passed'] && ! $garbage_imdb_eval['ready'], 'IMDb ID with trailing garbage must fail readiness evaluation.' );
 
 // 5. Debrief pairing edge cases: 0/1/2 pairings, draft movie, duplicate companion, self-pair, and reviewed film without Movie CPT yet.
 $no_movie_cpt_yet = Lunara_Review_Readiness::evaluate(
@@ -311,6 +342,68 @@ $draft_companion = Lunara_Review_Readiness::evaluate(
 );
 readiness_true( ! $draft_companion['checks']['debrief']['passed'], 'A draft companion Movie must fail Debrief press readiness.' );
 readiness_same( array( 'counter_program' ), $draft_companion['missing_roles'], 'Draft companion role must be reported missing.' );
+
+// Fixed-field debrief_record override hydration: self-pairing by IMDb ID, cross-CPT duplicate IMDb ID, and NBSP/ZWSP-only reasons.
+$override_self_pair = Lunara_Review_Readiness::evaluate(
+	0,
+	array(
+		'post_content'   => '<p>' . readiness_words( 300 ) . '</p>',
+		'score'          => '4.0',
+		'imdb_id'        => 'tt0000011',
+		'debrief_record' => array(
+			'theme_echo_movie'      => 11,
+			'theme_echo_note'       => 'Self-paired via movie_id hydration.',
+			'counter_program_movie' => 12,
+			'counter_program_note'  => 'Counter reason.',
+			'career_context_movie'  => 13,
+			'career_context_note'   => 'Career reason.',
+		),
+	)
+);
+readiness_true( ! $override_self_pair['ready'] && ! $override_self_pair['checks']['debrief']['passed'], 'Fixed-field debrief_record override must hydrate movie_id to catch IMDb self-pairing.' );
+readiness_same( 2, $override_self_pair['paired_count'], 'Hydrated self-pairing counts only 2 valid pairings.' );
+readiness_same( array( 'theme_echo' ), $override_self_pair['missing_roles'], 'Hydrated self-pairing flags Theme Echo.' );
+
+$override_cross_cpt_dup = Lunara_Review_Readiness::evaluate(
+	0,
+	array(
+		'post_content'   => '<p>' . readiness_words( 300 ) . '</p>',
+		'score'          => '4.0',
+		'imdb_id'        => 'tt1234567890',
+		'debrief_record' => array(
+			'theme_echo_movie'      => 11,
+			'theme_echo_note'       => 'Movie 11 (tt0000011).',
+			'counter_program_movie' => 17,
+			'counter_program_note'  => 'Movie 17 also has tt0000011.',
+			'career_context_movie'  => 13,
+			'career_context_note'   => 'Career reason.',
+		),
+	)
+);
+readiness_true( ! $override_cross_cpt_dup['ready'] && ! $override_cross_cpt_dup['checks']['debrief']['passed'], 'Fixed-field debrief_record override must hydrate movie_ids to catch cross-CPT duplicate IMDb IDs.' );
+readiness_same( 2, $override_cross_cpt_dup['paired_count'], 'Cross-CPT duplicate IMDb counts only 2 valid pairings.' );
+readiness_same( array( 'counter_program' ), $override_cross_cpt_dup['missing_roles'], 'Cross-CPT duplicate IMDb flags Counter Program.' );
+
+$nbsp_reason = Lunara_Review_Readiness::evaluate(
+	0,
+	array(
+		'post_content'   => '<p>' . readiness_words( 300 ) . '</p>',
+		'score'          => '4.0',
+		'imdb_id'        => 'tt1234567890',
+		'screening_note' => "\u{00A0}\u{200B}\u{FEFF}",
+		'debrief_record' => array(
+			'theme_echo_movie'      => 11,
+			'theme_echo_note'       => 'Theme reason.',
+			'counter_program_movie' => 12,
+			'counter_program_note'  => 'Counter reason.',
+			'career_context_movie'  => 13,
+			'career_context_note'   => "\u{00A0}\u{00A0}\u{200B}",
+		),
+	)
+);
+readiness_same( 2, $nbsp_reason['paired_count'], 'NBSP/ZWSP-only editorial reason must fail Debrief readiness.' );
+readiness_same( array( 'career_context' ), $nbsp_reason['missing_roles'], 'NBSP-only Career Context reason must be reported missing.' );
+readiness_same( 'advisory', $nbsp_reason['checks']['screening_note']['status'], 'NBSP/ZWSP-only screening disclosure stays advisory.' );
 
 // 6. Review Workspace shell renders readiness outside stage with zero form inputs and canonical Debrief tab copy.
 ob_start();

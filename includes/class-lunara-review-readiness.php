@@ -43,19 +43,21 @@ final class Lunara_Review_Readiness {
 	 * @return string
 	 */
 	public static function strip_inline_debrief( $content ) {
-		$text = is_scalar( $content ) ? (string) $content : '';
+		$text = is_scalar( $content ) && ! is_bool( $content ) ? (string) $content : '';
 		if ( '' === $text ) {
 			return '';
 		}
 
+		$text = self::scrub_utf8( $text );
 		$text = str_replace( array( "\r\n", "\r" ), "\n", $text );
 		$text = (string) preg_replace( '/<!--.*?-->/s', ' ', $text );
 		$text = (string) preg_replace( '/<!--\s*LUNARA\s+METADATA\b.*$/is', '', $text );
 
-		$cut = null;
+		$cut      = null;
 		$patterns = array(
-			'/<(?:strong|b|h[1-6]|p|div)\b[^>]*>\s*(?:(?:<(?:strong|b|em|span)\b[^>]*>\s*)*)LUNARA\s+(?:FILM\s+)?DEBRIEF\s*(?:(?:<\/(?:strong|b|em|span)>\s*)*)<\/(?:strong|b|h[1-6]|p|div)>/iu',
-			'/^\s*LUNARA\s+(?:FILM\s+)?DEBRIEF\s*$/imu',
+			'/<(strong|b|em|h[1-6]|p|div)\b[^>]*>\s*(?:(?:<(?:strong|b|em|span)\b[^>]*>\s*)*)(?:THE\s+)?LUNARA\s+(?:FILM\s+)?DEBRIEF\s*:?\s*(?:(?:<\/(?:strong|b|em|span)>\s*)*)<\/\1\s*>/iu',
+			'/(?:<(?:p|div)\b[^>]*>|<br\b[^>]*>)\s*(?:(?:<(?:strong|b|em|span)\b[^>]*>\s*)*)(?:THE\s+)?LUNARA\s+(?:FILM\s+)?DEBRIEF\s*:?\s*(?:(?:<\/(?:strong|b|em|span)>\s*)*)(?:<br\b|<\/(?:p|div)\s*>)/iu',
+			'/^\s*(?:THE\s+)?LUNARA\s+(?:FILM\s+)?DEBRIEF\s*:?\s*$/imu',
 		);
 		foreach ( $patterns as $pattern ) {
 			if ( preg_match( $pattern, $text, $match, PREG_OFFSET_CAPTURE ) ) {
@@ -85,10 +87,17 @@ final class Lunara_Review_Readiness {
 			return 0;
 		}
 
-		$text = (string) preg_replace( '/<(script|style)\b[^>]*>.*?<\/\1>/is', ' ', $text );
+		$text = (string) preg_replace( '/<(script|style)\b[^>]*>.*?<\/\1\s*>/is', ' ', $text );
 		if ( function_exists( 'strip_shortcodes' ) ) {
 			$text = strip_shortcodes( $text );
 		}
+		// Strip enclosing bodies of known WordPress and Lunara Film shortcodes
+		// so standalone PHP and browser JS agree with strip_shortcodes().
+		$text = (string) preg_replace(
+			'/\[(caption|wp_caption|embed|audio|video|playlist|lunara_debrief|lunara_pair_it_with)(?:\s[^\]]*)?\].*?\[\/\1\]/is',
+			' ',
+			$text
+		);
 		// Fallback shortcode-tag stripping for standalone harnesses or unregistered tags.
 		$text = (string) preg_replace( '/\[\/[a-z][a-z0-9_-]*\]/i', ' ', $text );
 		$text = (string) preg_replace(
@@ -97,7 +106,7 @@ final class Lunara_Review_Readiness {
 			$text
 		);
 		$text = (string) preg_replace(
-			'/\[(?:gallery|caption|audio|video|playlist|embed|[a-z][a-z0-9-]*_[a-z0-9_-]*)(?:\s[^\]]*)?\]/i',
+			'/\[(?:gallery|caption|wp_caption|audio|video|playlist|embed|[a-z][a-z0-9-]*_[a-z0-9_-]*)(?:\s[^\]]*)?\]/i',
 			' ',
 			$text
 		);
@@ -109,6 +118,7 @@ final class Lunara_Review_Readiness {
 		);
 		$text = strip_tags( $text );
 		$text = html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$text = self::scrub_utf8( $text );
 
 		$count = preg_match_all( "/[\p{L}\p{N}]+(?:['\x{2019}\-][\p{L}\p{N}]+)*/u", $text, $matches );
 		return false === $count ? 0 : (int) $count;
@@ -117,13 +127,48 @@ final class Lunara_Review_Readiness {
 	/**
 	 * Validate a Review score against the locked 0–5 half-star scale.
 	 *
-	 * Numeric zero ('0' and '0.0') is explicitly valid.
+	 * Numeric zero ('0' and '0.0') is explicitly valid. Booleans, non-scalars,
+	 * NUL bytes, and non-half-star decimals are rejected.
 	 *
 	 * @param mixed $raw Raw score value.
 	 * @return array<string,mixed>
 	 */
 	public static function validate_score( $raw ) {
-		$trimmed = is_scalar( $raw ) ? trim( (string) $raw ) : '';
+		if ( null === $raw || '' === $raw ) {
+			return array(
+				'valid'   => false,
+				'raw'     => '',
+				'value'   => null,
+				'display' => '',
+				'code'    => 'missing',
+				'message' => __( 'Add a 0–5 half-star review score (0.0 through 5.0).', 'lunara-core' ),
+			);
+		}
+
+		if ( ! is_scalar( $raw ) || is_bool( $raw ) ) {
+			return array(
+				'valid'   => false,
+				'raw'     => '',
+				'value'   => null,
+				'display' => '',
+				'code'    => 'invalid_format',
+				'message' => __( 'Score must be a number from 0 to 5 in half-star steps (for example 0, 3.5, or 5).', 'lunara-core' ),
+			);
+		}
+
+		$string = (string) $raw;
+		if ( false !== strpos( $string, "\0" ) ) {
+			return array(
+				'valid'   => false,
+				'raw'     => trim( str_replace( "\0", '', $string ), " \t\n\r\v\f" ),
+				'value'   => null,
+				'display' => '',
+				'code'    => 'invalid_format',
+				'message' => __( 'Score must be a number from 0 to 5 in half-star steps (for example 0, 3.5, or 5).', 'lunara-core' ),
+			);
+		}
+
+		$trimmed = trim( $string, " \t\n\r\v\f" );
 		if ( '' === $trimmed ) {
 			return array(
 				'valid'   => false,
@@ -135,29 +180,21 @@ final class Lunara_Review_Readiness {
 			);
 		}
 
-		if ( ! preg_match( '/^\d+(?:\.\d+)?$/', $trimmed ) ) {
+		if ( ! preg_match( '/^(?:0*[0-4](?:\.[05]0*)?|0*5(?:\.0+)?)$/', $trimmed ) ) {
+			$is_numeric_like = 1 === preg_match( '/^-?\d+(?:\.\d+)?$/', $trimmed );
 			return array(
 				'valid'   => false,
 				'raw'     => $trimmed,
 				'value'   => null,
 				'display' => '',
-				'code'    => 'invalid_format',
-				'message' => __( 'Score must be a number from 0 to 5 in half-star steps (for example 0, 3.5, or 5).', 'lunara-core' ),
+				'code'    => $is_numeric_like ? 'out_of_range' : 'invalid_format',
+				'message' => $is_numeric_like
+					? __( 'Score must be between 0 and 5 in 0.5-star increments.', 'lunara-core' )
+					: __( 'Score must be a number from 0 to 5 in half-star steps (for example 0, 3.5, or 5).', 'lunara-core' ),
 			);
 		}
 
 		$value = (float) $trimmed;
-		$is_half_step = abs( ( $value * 2.0 ) - round( $value * 2.0 ) ) < 0.00001;
-		if ( $value < self::SCORE_MIN || $value > self::SCORE_MAX || ! $is_half_step ) {
-			return array(
-				'valid'   => false,
-				'raw'     => $trimmed,
-				'value'   => null,
-				'display' => '',
-				'code'    => 'out_of_range',
-				'message' => __( 'Score must be between 0 and 5 in 0.5-star increments.', 'lunara-core' ),
-			);
-		}
 
 		return array(
 			'valid'   => true,
@@ -170,13 +207,44 @@ final class Lunara_Review_Readiness {
 	}
 
 	/**
-	 * Validate a Review's IMDb title ID (tt followed by 6–10 digits).
+	 * Validate a Review's IMDb title ID (bare tt\d{6,10} or canonical IMDb title URL).
 	 *
-	 * @param mixed $raw Raw IMDb ID or URL.
+	 * @param mixed $raw Raw IMDb ID or canonical IMDb title URL.
 	 * @return array<string,mixed>
 	 */
 	public static function validate_imdb_id( $raw ) {
-		$trimmed = is_scalar( $raw ) ? trim( (string) $raw ) : '';
+		if ( null === $raw || '' === $raw ) {
+			return array(
+				'valid'      => false,
+				'raw'        => '',
+				'normalized' => '',
+				'code'       => 'missing',
+				'message'    => __( 'Add a valid IMDb title ID (tt followed by 6–10 digits).', 'lunara-core' ),
+			);
+		}
+
+		if ( ! is_scalar( $raw ) || is_bool( $raw ) ) {
+			return array(
+				'valid'      => false,
+				'raw'        => '',
+				'normalized' => '',
+				'code'       => 'invalid',
+				'message'    => __( 'IMDb title ID must match tt followed by 6–10 digits.', 'lunara-core' ),
+			);
+		}
+
+		$string = (string) $raw;
+		if ( false !== strpos( $string, "\0" ) ) {
+			return array(
+				'valid'      => false,
+				'raw'        => trim( str_replace( "\0", '', $string ), " \t\n\r\v\f" ),
+				'normalized' => '',
+				'code'       => 'invalid',
+				'message'    => __( 'IMDb title ID must match tt followed by 6–10 digits.', 'lunara-core' ),
+			);
+		}
+
+		$trimmed = trim( $string, " \t\n\r\v\f" );
 		if ( '' === $trimmed ) {
 			return array(
 				'valid'      => false,
@@ -187,7 +255,7 @@ final class Lunara_Review_Readiness {
 			);
 		}
 
-		$normalized = Lunara_Debrief_Contract::normalize_imdb_title_id( $trimmed );
+		$normalized = self::parse_strict_imdb_id( $trimmed );
 		if ( '' === $normalized ) {
 			return array(
 				'valid'      => false,
@@ -228,9 +296,9 @@ final class Lunara_Review_Readiness {
 		$overrides = is_array( $overrides ) ? $overrides : array();
 
 		if ( array_key_exists( 'post_content', $overrides ) ) {
-			$content = is_scalar( $overrides['post_content'] ) ? (string) $overrides['post_content'] : '';
+			$content = is_scalar( $overrides['post_content'] ) && ! is_bool( $overrides['post_content'] ) ? (string) $overrides['post_content'] : '';
 		} elseif ( array_key_exists( 'content', $overrides ) ) {
-			$content = is_scalar( $overrides['content'] ) ? (string) $overrides['content'] : '';
+			$content = is_scalar( $overrides['content'] ) && ! is_bool( $overrides['content'] ) ? (string) $overrides['content'] : '';
 		} elseif ( $review_id > 0 && function_exists( 'get_post' ) ) {
 			$post    = get_post( $review_id );
 			$content = is_object( $post ) && isset( $post->post_content ) ? (string) $post->post_content : '';
@@ -241,24 +309,24 @@ final class Lunara_Review_Readiness {
 		}
 
 		if ( array_key_exists( 'score', $overrides ) ) {
-			$raw_score = is_scalar( $overrides['score'] ) ? (string) $overrides['score'] : '';
+			$raw_score = $overrides['score'];
 		} else {
 			$raw_score = $review_id > 0 ? Lunara_Review_Metadata::read( $review_id, '_lunara_score' ) : '';
 		}
 
 		if ( array_key_exists( 'imdb_title_id', $overrides ) ) {
-			$raw_imdb = is_scalar( $overrides['imdb_title_id'] ) ? (string) $overrides['imdb_title_id'] : '';
+			$raw_imdb = $overrides['imdb_title_id'];
 		} elseif ( array_key_exists( 'imdb_id', $overrides ) ) {
-			$raw_imdb = is_scalar( $overrides['imdb_id'] ) ? (string) $overrides['imdb_id'] : '';
+			$raw_imdb = $overrides['imdb_id'];
 		} else {
 			$raw_imdb = $review_id > 0 ? Lunara_Review_Metadata::read( $review_id, '_lunara_imdb_title_id' ) : '';
 		}
 
 		if ( array_key_exists( 'screening_note', $overrides ) ) {
-			$raw_screening = is_scalar( $overrides['screening_note'] ) ? (string) $overrides['screening_note'] : '';
+			$raw_screening = is_scalar( $overrides['screening_note'] ) && ! is_bool( $overrides['screening_note'] ) ? (string) $overrides['screening_note'] : '';
 		} elseif ( $review_id > 0 && function_exists( 'get_post_meta' ) ) {
 			$meta_screening = get_post_meta( $review_id, '_lunara_screening_note', true );
-			$raw_screening  = is_scalar( $meta_screening ) ? (string) $meta_screening : '';
+			$raw_screening  = is_scalar( $meta_screening ) && ! is_bool( $meta_screening ) ? (string) $meta_screening : '';
 		} else {
 			$raw_screening = '';
 		}
@@ -277,7 +345,14 @@ final class Lunara_Review_Readiness {
 		$words_passed = $word_count >= self::MIN_WORDS;
 
 		// Check 1: 3-of-3 Debrief pairings.
-		$source_identities = Lunara_Debrief_Contract::film_identity_keys( $record['reviewed_film'] );
+		$reviewed_film = $record['reviewed_film'];
+		if ( ! empty( $reviewed_film['movie_id'] ) && '' === $reviewed_film['imdb_title_id'] ) {
+			$hydrated_reviewed = Lunara_Debrief_Contract::movie_reference( $reviewed_film['movie_id'], $review_id );
+			if ( ! empty( $hydrated_reviewed['movie_id'] ) ) {
+				$reviewed_film = $hydrated_reviewed;
+			}
+		}
+		$source_identities = Lunara_Debrief_Contract::film_identity_keys( $reviewed_film );
 		if ( $imdb_result['valid'] && '' !== $imdb_result['normalized'] ) {
 			$source_identities[] = 'imdb:' . $imdb_result['normalized'];
 			$source_identities   = array_values( array_unique( $source_identities ) );
@@ -298,10 +373,16 @@ final class Lunara_Review_Readiness {
 		$role_details    = array();
 
 		foreach ( Lunara_Debrief_Contract::roles() as $role => $definition ) {
-			$label       = $definition['label'];
-			$pairing     = isset( $pairings_by_role[ $role ] ) ? $pairings_by_role[ $role ] : Lunara_Debrief_Contract::empty_pairing( $role );
-			$film        = $pairing['film'];
-			$reason      = trim( (string) ( $pairing['editorial_reason'] ?? '' ) );
+			$label   = $definition['label'];
+			$pairing = isset( $pairings_by_role[ $role ] ) ? $pairings_by_role[ $role ] : Lunara_Debrief_Contract::empty_pairing( $role );
+			$film    = $pairing['film'];
+			if ( ! empty( $film['movie_id'] ) && '' === $film['imdb_title_id'] ) {
+				$hydrated_film = Lunara_Debrief_Contract::movie_reference( $film['movie_id'], $review_id );
+				if ( ! empty( $hydrated_film['movie_id'] ) ) {
+					$film = $hydrated_film;
+				}
+			}
+			$reason      = self::trim_unicode_whitespace( $pairing['editorial_reason'] ?? '' );
 			$identities  = Lunara_Debrief_Contract::film_identity_keys( $film );
 			$role_issues = array();
 
@@ -391,8 +472,10 @@ final class Lunara_Review_Readiness {
 				__( '%s (valid 0–5 half-star scale)', 'lunara-core' ),
 				$score_result['display']
 			);
-		} elseif ( '' === $score_result['raw'] ) {
+		} elseif ( 'missing' === $score_result['code'] ) {
 			$score_summary = __( 'Missing — enter 0 to 5 in 0.5 steps', 'lunara-core' );
+		} elseif ( '' === $score_result['raw'] ) {
+			$score_summary = __( 'Invalid — use 0 to 5 in 0.5 steps', 'lunara-core' );
 		} else {
 			$score_summary = sprintf(
 				/* translators: %s: invalid score string. */
@@ -408,8 +491,10 @@ final class Lunara_Review_Readiness {
 				__( '%s verified', 'lunara-core' ),
 				$imdb_result['normalized']
 			);
-		} elseif ( '' === $imdb_result['raw'] ) {
+		} elseif ( 'missing' === $imdb_result['code'] ) {
 			$imdb_summary = __( 'Missing IMDb title ID', 'lunara-core' );
+		} elseif ( '' === $imdb_result['raw'] ) {
+			$imdb_summary = __( 'Invalid — use tt followed by 6–10 digits', 'lunara-core' );
 		} else {
 			$imdb_summary = sprintf(
 				/* translators: %s: invalid IMDb ID input. */
@@ -418,7 +503,7 @@ final class Lunara_Review_Readiness {
 			);
 		}
 
-		$screening_trimmed = trim( $raw_screening );
+		$screening_trimmed = self::trim_unicode_whitespace( $raw_screening );
 		$has_screening     = '' !== $screening_trimmed;
 
 		$checks = array(
@@ -661,13 +746,87 @@ final class Lunara_Review_Readiness {
 	}
 
 	/**
+	 * Match a strict IMDb title ID or canonical IMDb title URL against the
+	 * entire trimmed value.
+	 *
+	 * @param string $trimmed Trimmed input string with no NUL bytes.
+	 * @return string Normalized lowercase tt-ID, or empty string if invalid.
+	 */
+	private static function parse_strict_imdb_id( $trimmed ) {
+		if ( preg_match( '/^tt\d{6,10}$/i', $trimmed ) ) {
+			return strtolower( $trimmed );
+		}
+
+		if ( preg_match( '#^https?://(?:(?:www|m)\.)?imdb\.com/title/(tt\d{6,10})(?:/(?:[^\s]*)?|\?[^\s]*)?$#i', $trimmed, $match ) ) {
+			return strtolower( $match[1] );
+		}
+
+		return '';
+	}
+
+	/**
+	 * Repair or scrub invalid UTF-8 byte sequences in pure PHP so /u PCRE
+	 * calls never fail with PREG_BAD_UTF8_ERROR, even when mbstring and iconv
+	 * are disabled.
+	 *
+	 * @param string $text Raw string.
+	 * @return string Valid UTF-8 string.
+	 */
+	private static function scrub_utf8( $text ) {
+		if ( '' === $text || 1 === preg_match( '//u', $text ) ) {
+			return $text;
+		}
+
+		$scrubbed = preg_replace_callback(
+			'/[\xC2-\xDF][\x80-\xBF]|\xE0[\xA0-\xBF][\x80-\xBF]|[\xE1-\xEC\xEE\xEF][\x80-\xBF]{2}|\xED[\x80-\x9F][\x80-\xBF]|\xF0[\x90-\xBF][\x80-\xBF]{2}|[\xF1-\xF3][\x80-\xBF]{3}|\xF4[\x80-\x8F][\x80-\xBF]{2}|([\x80-\xFF])/',
+			static function ( $match ) {
+				if ( ! isset( $match[1] ) ) {
+					return $match[0];
+				}
+				static $cp1252_punct = array(
+					0x91 => "\xE2\x80\x98",
+					0x92 => "\xE2\x80\x99",
+					0x93 => "\xE2\x80\x9C",
+					0x94 => "\xE2\x80\x9D",
+					0x96 => "\xE2\x80\x93",
+					0x97 => "\xE2\x80\x94",
+				);
+				$byte = ord( $match[1] );
+				return isset( $cp1252_punct[ $byte ] ) ? $cp1252_punct[ $byte ] : ' ';
+			},
+			$text
+		);
+
+		if ( is_string( $scrubbed ) && 1 === preg_match( '//u', $scrubbed ) ) {
+			return $scrubbed;
+		}
+
+		return (string) preg_replace( '/[\x80-\xFF]+/', ' ', $text );
+	}
+
+	/**
+	 * Trim ASCII whitespace, Unicode space separators (\p{Z}), and invisible
+	 * format characters (\p{Cf}) from both ends of a text value.
+	 *
+	 * @param mixed $value Raw string value.
+	 * @return string
+	 */
+	private static function trim_unicode_whitespace( $value ) {
+		if ( ! is_scalar( $value ) || is_bool( $value ) ) {
+			return '';
+		}
+		$text = self::scrub_utf8( (string) $value );
+		return (string) preg_replace( '/^[\s\p{Z}\p{Cf}]+|[\s\p{Z}\p{Cf}]+$/u', '', $text );
+	}
+
+	/**
 	 * Format a validated 0–5 half-star numeric score cleanly (e.g. 0/5, 3.5/5, 5/5).
 	 *
 	 * @param float $value Validated numeric score.
 	 * @return string
 	 */
 	private static function format_score( $value ) {
-		$is_whole = abs( $value - round( $value ) ) < 0.00001;
+		$is_whole = abs( $value - round( $value ) ) < 1e-9;
 		return ( $is_whole ? (string) (int) round( $value ) : number_format( $value, 1, '.', '' ) ) . '/5';
 	}
 }

@@ -215,6 +215,13 @@
             option.textContent = text(movie.title) + (text(movie.status) === 'draft' ? ' - Draft' : '');
             input.appendChild(option);
         }
+        if (movie && typeof movie.status === 'string') {
+            option.setAttribute('data-status', text(movie.status));
+            option.setAttribute('data-public', text(movie.status) === 'publish' && text(movie.imdb_title_id) !== '' ? '1' : '0');
+        }
+        if (movie && typeof movie.imdb_title_id === 'string') {
+            option.setAttribute('data-imdb-id', text(movie.imdb_title_id));
+        }
         option.selected = true;
         input.value = value;
         input.dispatchEvent(new Event('change', { bubbles: true }));

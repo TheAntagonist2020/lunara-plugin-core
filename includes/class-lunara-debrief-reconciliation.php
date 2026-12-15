@@ -555,32 +555,42 @@ final class Lunara_Debrief_Reconciliation {
         foreach ( array_keys( Lunara_Debrief_Contract::roles() ) as $role ) {
             $role_report = isset( $roles[ $role ] ) && is_array( $roles[ $role ] ) ? $roles[ $role ] : array();
             $role_issues = (array) ( $role_report['issue_codes'] ?? array() );
+            $current     = isset( $role_report['current'] ) && is_array( $role_report['current'] ) ? $role_report['current'] : array();
+            $cur_film    = isset( $current['film'] ) && is_array( $current['film'] ) ? $current['film'] : array();
+            $cur_movie   = absint( $current['movie_id'] ?? 0 );
+            $has_proj    = array_key_exists( 'projected_film', $role_report );
 
-            if ( array_key_exists( 'projected_film', $role_report ) ) {
+            if ( $has_proj ) {
                 $projected_film = is_array( $role_report['projected_film'] ) ? $role_report['projected_film'] : array();
                 $movie_id       = absint( $projected_film['movie_id'] ?? 0 );
                 $imdb_id        = Lunara_Debrief_Contract::normalize_imdb_title_id( $projected_film['imdb_title_id'] ?? '' );
-                $reason         = trim( (string) ( $role_report['projected_reason'] ?? '' ) );
+                $reason         = self::trim_audit_reason( $role_report['projected_reason'] ?? '' );
             } else {
-                $current  = isset( $role_report['current'] ) && is_array( $role_report['current'] ) ? $role_report['current'] : array();
-                $cur_film = isset( $current['film'] ) && is_array( $current['film'] ) ? $current['film'] : array();
-                $movie_id = absint( $current['movie_id'] ?? 0 );
+                $movie_id = $cur_movie;
                 $imdb_id  = Lunara_Debrief_Contract::normalize_imdb_title_id( $cur_film['imdb_title_id'] ?? '' );
-                $reason   = trim( (string) ( $current['reason'] ?? '' ) );
+                $reason   = self::trim_audit_reason( $current['reason'] ?? '' );
             }
 
-            $is_renderable = $movie_id > 0 && ! in_array( 'unrenderable_movie', $role_issues, true );
-            $self_paired   = ( $movie_id > 0 && $reviewed_movie_id > 0 && $movie_id === $reviewed_movie_id )
+            if ( array_key_exists( 'public_renderable', $cur_film ) && ( ! $has_proj || ( $movie_id > 0 && $movie_id === $cur_movie ) ) ) {
+                $is_renderable = $movie_id > 0 && (bool) $cur_film['public_renderable'];
+            } else {
+                $is_renderable = $movie_id > 0 && ! in_array( 'unrenderable_movie', $role_issues, true );
+            }
+
+            $self_paired = ( $movie_id > 0 && $reviewed_movie_id > 0 && $movie_id === $reviewed_movie_id )
                 || ( '' !== $imdb_id && '' !== $reviewed_imdb_id && $imdb_id === $reviewed_imdb_id );
-            $duplicate     = ( $movie_id > 0 && isset( $seen_movie_ids[ $movie_id ] ) )
+            $duplicate   = ( $movie_id > 0 && isset( $seen_movie_ids[ $movie_id ] ) )
                 || ( '' !== $imdb_id && isset( $seen_imdb_ids[ $imdb_id ] ) );
+
+            if ( $movie_id > 0 ) {
+                $seen_movie_ids[ $movie_id ] = true;
+            }
+            if ( '' !== $imdb_id ) {
+                $seen_imdb_ids[ $imdb_id ] = true;
+            }
 
             if ( $is_renderable && '' !== $reason && ! $self_paired && ! $duplicate ) {
                 ++$paired_count;
-                $seen_movie_ids[ $movie_id ] = true;
-                if ( '' !== $imdb_id ) {
-                    $seen_imdb_ids[ $imdb_id ] = true;
-                }
             } else {
                 $missing_roles[] = $role;
             }
@@ -590,5 +600,27 @@ final class Lunara_Debrief_Reconciliation {
             'paired_count'  => $paired_count,
             'missing_roles' => $missing_roles,
         );
+    }
+
+    /**
+     * Trim ASCII whitespace, Unicode space separators (\p{Z}), and invisible
+     * format characters (\p{Cf}) from an editorial reason string safely.
+     *
+     * @param mixed $value Raw reason value.
+     * @return string
+     */
+    private static function trim_audit_reason( $value ) {
+        if ( ! is_scalar( $value ) || is_bool( $value ) ) {
+            return '';
+        }
+        $text = (string) $value;
+        if ( '' === $text ) {
+            return '';
+        }
+        if ( 1 === preg_match( '//u', $text ) ) {
+            return (string) preg_replace( '/^[\s\p{Z}\p{Cf}]+|[\s\p{Z}\p{Cf}]+$/u', '', $text );
+        }
+
+        return trim( $text );
     }
 }

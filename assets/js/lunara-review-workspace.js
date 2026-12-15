@@ -181,23 +181,40 @@
 			{ key: 'career_context', label: 'Career Context', legacyId: 'lunara_career_context' }
 		];
 
+		function trimAscii( value ) {
+			return String( value || '' ).replace( /^[ \t\n\r\v\f]+|[ \t\n\r\v\f]+$/g, '' );
+		}
+
+		function trimUnicode( value ) {
+			return String( value || '' ).replace( /^[\s\p{Z}\p{Cf}]+|[\s\p{Z}\p{Cf}]+$/gu, '' );
+		}
+
+		function extractImdbId( value ) {
+			var match = /\b(tt\d{6,10})\b/i.exec( String( value || '' ) );
+			return match ? match[ 1 ].toLowerCase() : '';
+		}
+
+		function parseStrictImdbId( value ) {
+			var str = String( value || '' );
+			if ( str.indexOf( '\0' ) !== -1 ) {
+				return '';
+			}
+			var trimmed = trimAscii( str );
+			if ( /^tt\d{6,10}$/i.test( trimmed ) ) {
+				return trimmed.toLowerCase();
+			}
+			var urlMatch = /^https?:\/\/(?:(?:www|m)\.)?imdb\.com\/title\/(tt\d{6,10})(?:\/(?:[^\s]*)?|\?[^\s]*)?$/i.exec( trimmed );
+			return urlMatch ? urlMatch[ 1 ].toLowerCase() : '';
+		}
+
+		var reviewedImdbFromAttr = extractImdbId( readinessEl.getAttribute( 'data-reviewed-imdb-id' ) || '' );
+
+		// Inert detached textarea RCDATA decoder: matches PHP html_entity_decode(ENT_HTML5),
+		// never double-decodes &amp;, never executes markup, and never throws RangeError.
+		var entityDecoder = document.createElement( 'textarea' );
 		function decodeEntities( input ) {
-			return String( input || '' )
-				.replace( /&nbsp;/gi, ' ' )
-				.replace( /&amp;/gi, '&' )
-				.replace( /&lt;/gi, '<' )
-				.replace( /&gt;/gi, '>' )
-				.replace( /&quot;/gi, '"' )
-				.replace( /&#0*39;|&apos;|&rsquo;|&#8217;/gi, "'" )
-				.replace( /&mdash;|&ndash;|&#8212;|&#8211;/gi, ' ' )
-				.replace( /&#x([0-9a-f]+);/gi, function ( _m, hex ) {
-					var code = parseInt( hex, 16 );
-					return code > 0 ? String.fromCodePoint( code ) : ' ';
-				} )
-				.replace( /&#(\d+);/g, function ( _m, dec ) {
-					var code = parseInt( dec, 10 );
-					return code > 0 ? String.fromCodePoint( code ) : ' ';
-				} );
+			entityDecoder.innerHTML = String( input || '' );
+			return entityDecoder.value;
 		}
 
 		function stripInlineDebrief( raw ) {
@@ -206,8 +223,9 @@
 			text = text.replace( /<!--\s*LUNARA\s+METADATA\b[\s\S]*$/i, '' );
 
 			var patterns = [
-				/<(?:strong|b|h[1-6]|p|div)\b[^>]*>\s*(?:(?:<(?:strong|b|em|span)\b[^>]*>\s*)*)LUNARA\s+(?:FILM\s+)?DEBRIEF\s*(?:(?:<\/(?:strong|b|em|span)>\s*)*)<\/(?:strong|b|h[1-6]|p|div)>/i,
-				/^\s*LUNARA\s+(?:FILM\s+)?DEBRIEF\s*$/im
+				/<(strong|b|em|h[1-6]|p|div)\b[^>]*>\s*(?:(?:<(?:strong|b|em|span)\b[^>]*>\s*)*)(?:THE\s+)?LUNARA\s+(?:FILM\s+)?DEBRIEF\s*:?\s*(?:(?:<\/(?:strong|b|em|span)>\s*)*)<\/\1\s*>/i,
+				/(?:<(?:p|div)\b[^>]*>|<br\b[^>]*>)\s*(?:(?:<(?:strong|b|em|span)\b[^>]*>\s*)*)(?:THE\s+)?LUNARA\s+(?:FILM\s+)?DEBRIEF\s*:?\s*(?:(?:<\/(?:strong|b|em|span)>\s*)*)(?:<br\b|<\/(?:p|div)\s*>)/i,
+				/^\s*(?:THE\s+)?LUNARA\s+(?:FILM\s+)?DEBRIEF\s*:?\s*$/im
 			];
 			var cut = -1;
 			patterns.forEach( function ( pattern ) {
@@ -227,12 +245,13 @@
 			if ( ! text.trim() ) {
 				return 0;
 			}
-			text = text.replace( /<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ' );
+			text = text.replace( /<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ' );
+			text = text.replace( /\[(caption|wp_caption|embed|audio|video|playlist|lunara_debrief|lunara_pair_it_with)(?:\s[^\]]*)?\][\s\S]*?\[\/\1\]/gi, ' ' );
 			text = text.replace( /\[\/[a-z][a-z0-9_-]*\]/gi, ' ' );
 			text = text.replace( /\[[a-z][a-z0-9_-]*(?:\s+[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s\]]+))+\s*\/?\]/gi, ' ' );
-			text = text.replace( /\[(?:gallery|caption|audio|video|playlist|embed|[a-z][a-z0-9-]*_[a-z0-9_-]*)(?:\s[^\]]*)?\]/gi, ' ' );
+			text = text.replace( /\[(?:gallery|caption|wp_caption|audio|video|playlist|embed|[a-z][a-z0-9-]*_[a-z0-9_-]*)(?:\s[^\]]*)?\]/gi, ' ' );
 			text = text.replace( /<\/?(?:p|div|li|ul|ol|h[1-6]|blockquote|section|article|header|footer|aside|nav|tr|td|th|dt|dd|figcaption|figure|pre|hr|br)\b[^>]*>/gi, ' ' );
-			text = text.replace( /<[^>]+>/g, '' );
+			text = text.replace( /<\/?[a-zA-Z!][^>]*>/g, '' );
 			text = decodeEntities( text );
 			var matches = text.match( /[\p{L}\p{N}]+(?:['\u2019\-][\p{L}\p{N}]+)*/gu );
 			return matches ? matches.length : 0;
@@ -263,6 +282,75 @@
 			return ( isWhole ? String( Math.round( value ) ) : value.toFixed( 1 ) ) + '/5';
 		}
 
+		function buildSourceIdentities() {
+			var map = {};
+			if ( reviewedMovieId && reviewedMovieId !== '0' ) {
+				map[ 'movie:' + reviewedMovieId ] = true;
+			}
+			if ( reviewedImdbFromAttr ) {
+				map[ 'imdb:' + reviewedImdbFromAttr ] = true;
+			}
+			var imdbInput = document.getElementById( 'lunara_imdb_title_id' );
+			if ( imdbInput ) {
+				var liveImdb = parseStrictImdbId( imdbInput.value );
+				if ( liveImdb ) {
+					map[ 'imdb:' + liveImdb ] = true;
+				}
+			}
+			return map;
+		}
+
+		function hasIntersection( list, map ) {
+			for ( var i = 0; i < list.length; i++ ) {
+				if ( map[ list[ i ] ] ) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		function parseLegacyPairing( raw ) {
+			var text = decodeEntities( String( raw || '' ).replace( /<\/?[a-zA-Z!][^>]*>/g, '' ) );
+			text = text.replace( /[\s\u00A0]+/g, ' ' ).trim();
+			if ( ! text ) {
+				return { valid: false, imdbId: '', reason: '' };
+			}
+			var matches = text.match( /\btt\d{6,10}\b/gi ) || [];
+			var uniqueIds = [];
+			matches.forEach( function ( item ) {
+				var lower = item.toLowerCase();
+				if ( uniqueIds.indexOf( lower ) === -1 ) {
+					uniqueIds.push( lower );
+				}
+			} );
+			if ( uniqueIds.length !== 1 ) {
+				return { valid: false, imdbId: '', reason: '' };
+			}
+			var imdbId = uniqueIds[ 0 ];
+			var parts = /^(.*?)\s*\((\d{4})\)(.*)$/.exec( text );
+			if ( ! parts ) {
+				return { valid: false, imdbId: imdbId, reason: '' };
+			}
+			var title = trimUnicode( parts[ 1 ] );
+			var tail = String( parts[ 3 ] || '' );
+			var escaped = imdbId.replace( /[.*+?^${}()|[\]\\]/g, '\\$&' );
+			tail = tail.replace( new RegExp( '(?:\\|\\s*)?imdb(?:\\s+(?:title\\s*)?id)?\\s*:?\\s*[\\[(]?\\s*' + escaped + '\\s*[\\])]?', 'gi' ), ' ' );
+			tail = tail.replace( new RegExp( 'https?:\\/\\/(?:www\\.)?imdb\\.com\\/title\\/' + escaped + '\\/?', 'gi' ), ' ' );
+			tail = tail.replace( new RegExp( '\\[\\s*' + escaped + '\\s*\\]', 'gi' ), ' ' );
+			tail = tail.replace( new RegExp( '\\(\\s*' + escaped + '\\s*\\)', 'gi' ), ' ' );
+			tail = tail.replace( new RegExp( '\\b' + escaped + '\\b', 'gi' ), ' ' );
+			tail = tail.replace( /\[\s*\]|\(\s*\)/g, ' ' );
+			tail = tail.replace( /[\s\u00A0]+/g, ' ' ).trim();
+			tail = tail.replace( /(?:\s*\|\s*)+$/, '' );
+			tail = tail.replace( /^(?:(?:\||--+|[-\u2013\u2014.:;])\s*)+/, '' );
+			var reason = trimUnicode( tail );
+			return {
+				valid: title !== '' && reason !== '',
+				imdbId: imdbId,
+				reason: reason
+			};
+		}
+
 		function evaluateWordCount() {
 			var content = readEditorContent();
 			if ( content === null ) {
@@ -279,6 +367,7 @@
 		}
 
 		function evaluateDebrief() {
+			var sourceIdentities = buildSourceIdentities();
 			var studio = document.getElementById( 'lunara_debrief_studio' );
 			if ( studio ) {
 				var paired = 0;
@@ -299,22 +388,40 @@
 					var movieVal = select ? String( select.value || '' ).trim() : '';
 					var selectedOption = select && select.selectedIndex >= 0 ? select.options[ select.selectedIndex ] : null;
 					var optionText = selectedOption ? String( selectedOption.textContent || '' ).trim() : '';
-					var reasonVal = note ? String( note.value || '' ).trim() : '';
+					var optionStatus = selectedOption ? String( selectedOption.getAttribute( 'data-status' ) || '' ).trim().toLowerCase() : '';
+					var optionPublic = selectedOption ? selectedOption.getAttribute( 'data-public' ) : null;
+					var optionImdb = selectedOption ? extractImdbId( selectedOption.getAttribute( 'data-imdb-id' ) || '' ) : '';
+					var reasonVal = note ? trimUnicode( note.value ) : '';
 					var ok = true;
 
 					if ( ! movieVal || movieVal === '0' ) {
 						ok = false;
 					} else {
-						if ( / - Draft$/i.test( optionText ) || /Missing Film Dossier/i.test( optionText ) ) {
+						var unrenderable = false;
+						if ( optionPublic === '0' ) {
+							unrenderable = true;
+						} else if ( optionStatus && optionStatus !== 'publish' ) {
+							unrenderable = true;
+						} else if ( / - (?:Draft|Pending|Private|Future|Trash|Auto-draft)$/i.test( optionText ) || /Missing Film Dossier/i.test( optionText ) ) {
+							unrenderable = true;
+						}
+						if ( unrenderable ) {
 							ok = false;
 						}
-						if ( reviewedMovieId && reviewedMovieId !== '0' && movieVal === reviewedMovieId ) {
+
+						var identities = [ 'movie:' + movieVal ];
+						if ( optionImdb ) {
+							identities.push( 'imdb:' + optionImdb );
+						}
+						if ( hasIntersection( identities, sourceIdentities ) ) {
 							ok = false;
 						}
-						if ( seen[ movieVal ] ) {
+						if ( hasIntersection( identities, seen ) ) {
 							ok = false;
 						}
-						seen[ movieVal ] = role.key;
+						identities.forEach( function ( identityKey ) {
+							seen[ identityKey ] = role.key;
+						} );
 					}
 
 					if ( ! reasonVal ) {
@@ -351,9 +458,21 @@
 			}
 			var legacyPaired = 0;
 			var legacyMissing = [];
+			var seenLegacy = {};
 			legacyInputs.forEach( function ( entry ) {
-				var value = entry.node ? String( entry.node.value || '' ).trim() : '';
-				if ( value && /\btt\d{6,10}\b/i.test( value ) ) {
+				var value = entry.node ? String( entry.node.value || '' ) : '';
+				var parsed = parseLegacyPairing( value );
+				var key = parsed.imdbId ? 'imdb:' + parsed.imdbId : '';
+				var ok = parsed.valid && key !== '';
+
+				if ( key !== '' ) {
+					if ( sourceIdentities[ key ] || seenLegacy[ key ] ) {
+						ok = false;
+					}
+					seenLegacy[ key ] = entry.role.key;
+				}
+
+				if ( ok ) {
 					legacyPaired++;
 				} else {
 					legacyMissing.push( entry.role.label );
@@ -373,18 +492,24 @@
 			if ( ! input ) {
 				return null;
 			}
-			var raw = String( input.value || '' ).trim();
+			var rawStr = String( input.value || '' );
+			if ( rawStr.indexOf( '\0' ) !== -1 ) {
+				var cleanNull = trimAscii( rawStr.replace( /\0/g, '' ) );
+				return {
+					status: 'fail',
+					summary: cleanNull
+						? 'Invalid ("' + cleanNull + '") — use 0 to 5 in 0.5 steps'
+						: 'Invalid — use 0 to 5 in 0.5 steps'
+				};
+			}
+			var raw = trimAscii( rawStr );
 			if ( raw === '' ) {
 				return { status: 'fail', summary: 'Missing — enter 0 to 5 in 0.5 steps' };
 			}
-			if ( ! /^\d+(?:\.\d+)?$/.test( raw ) ) {
+			if ( ! /^(?:0*[0-4](?:\.[05]0*)?|0*5(?:\.0+)?)$/.test( raw ) ) {
 				return { status: 'fail', summary: 'Invalid ("' + raw + '") — use 0 to 5 in 0.5 steps' };
 			}
 			var num = parseFloat( raw );
-			var isHalf = Math.abs( num * 2 - Math.round( num * 2 ) ) < 1e-9;
-			if ( num < 0 || num > 5 || ! isHalf ) {
-				return { status: 'fail', summary: 'Invalid ("' + raw + '") — use 0 to 5 in 0.5 steps' };
-			}
 			return {
 				status: 'pass',
 				summary: formatScore( num ) + ' (valid 0–5 half-star scale)'
@@ -396,17 +521,27 @@
 			if ( ! input ) {
 				return null;
 			}
-			var raw = String( input.value || '' ).trim();
+			var rawStr = String( input.value || '' );
+			if ( rawStr.indexOf( '\0' ) !== -1 ) {
+				var cleanNull = trimAscii( rawStr.replace( /\0/g, '' ) );
+				return {
+					status: 'fail',
+					summary: cleanNull
+						? 'Invalid ("' + cleanNull + '") — use tt followed by 6–10 digits'
+						: 'Invalid — use tt followed by 6–10 digits'
+				};
+			}
+			var raw = trimAscii( rawStr );
 			if ( raw === '' ) {
 				return { status: 'fail', summary: 'Missing IMDb title ID' };
 			}
-			var match = /\b(tt\d{6,10})\b/i.exec( raw );
-			if ( ! match ) {
+			var normalized = parseStrictImdbId( raw );
+			if ( ! normalized ) {
 				return { status: 'fail', summary: 'Invalid ("' + raw + '") — use tt followed by 6–10 digits' };
 			}
 			return {
 				status: 'pass',
-				summary: match[ 1 ].toLowerCase() + ' verified'
+				summary: normalized + ' verified'
 			};
 		}
 
@@ -415,7 +550,7 @@
 			if ( ! input ) {
 				return null;
 			}
-			var present = String( input.value || '' ).trim() !== '';
+			var present = trimUnicode( input.value ) !== '';
 			return {
 				status: present ? 'pass' : 'advisory',
 				summary: present ? 'Disclosure recorded' : 'Optional — none recorded'
@@ -439,8 +574,69 @@
 			}
 		}
 
+		// Preserve authoritative server-rendered Debrief readiness on initial load
+		// (e.g., legacy fallback pairings or incomplete Movie dossiers) until an
+		// editor actually interacts with a Debrief control or reviewed IMDb ID.
+		var debriefItemEl = readinessEl.querySelector( '[data-lunara-readiness-item="debrief"]' );
+		var debriefSummaryEl = debriefItemEl ? debriefItemEl.querySelector( '[data-lunara-readiness-summary]' ) : null;
+		var hasServerDebrief = !! (
+			debriefItemEl &&
+			( debriefItemEl.getAttribute( 'data-status' ) === 'pass' || debriefItemEl.getAttribute( 'data-status' ) === 'fail' ) &&
+			debriefSummaryEl &&
+			debriefSummaryEl.textContent.trim() !== ''
+		);
+		var debriefLive = ! hasServerDebrief;
+
+		function studioHasActiveSelection() {
+			var studio = document.getElementById( 'lunara_debrief_studio' );
+			if ( ! studio ) {
+				return false;
+			}
+			return roleOrder.some( function ( role ) {
+				var select = studio.querySelector( '#lunara-debrief-' + role.key + '_movie' ) ||
+					studio.querySelector( 'select[name="lunara_debrief_studio[' + role.key + '_movie]"]' );
+				var note = studio.querySelector( '#lunara-debrief-' + role.key + '_note' ) ||
+					studio.querySelector( 'textarea[name="lunara_debrief_studio[' + role.key + '_note]"]' );
+				var movieVal = select ? String( select.value || '' ).trim() : '';
+				var noteVal = note ? trimUnicode( note.value ) : '';
+				return ( movieVal !== '' && movieVal !== '0' ) || noteVal !== '';
+			} );
+		}
+
+		function isDebriefControlTarget( target ) {
+			if ( ! target || target.nodeType !== 1 ) {
+				return false;
+			}
+			if ( target.hasAttribute && target.hasAttribute( 'data-lunara-debrief-movie-search' ) ) {
+				return false;
+			}
+			var id = target.id || '';
+			var name = target.name || '';
+			if (
+				( target.matches && target.matches( 'select[data-lunara-debrief-movie]' ) ) ||
+				/^lunara-debrief-(?:theme_echo|counter_program|career_context)_(?:movie|note)$/.test( id ) ||
+				/^lunara_debrief_studio\[(?:theme_echo|counter_program|career_context)_(?:movie|note)\]$/.test( name ) ||
+				id === 'lunara_theme_echo' ||
+				id === 'lunara_counter_program' ||
+				id === 'lunara_career_context'
+			) {
+				return true;
+			}
+			if ( id === 'lunara_imdb_title_id' ) {
+				if ( ! document.getElementById( 'lunara_debrief_studio' ) || studioHasActiveSelection() ) {
+					return true;
+				}
+				if ( debriefItemEl && debriefItemEl.getAttribute( 'data-status' ) !== 'pass' ) {
+					return true;
+				}
+			}
+			return false;
+		}
+
 		function updateReadiness() {
-			applyItem( 'debrief', evaluateDebrief() );
+			if ( debriefLive ) {
+				applyItem( 'debrief', evaluateDebrief() );
+			}
 			applyItem( 'word_count', evaluateWordCount() );
 			applyItem( 'score', evaluateScore() );
 			applyItem( 'imdb_id', evaluateImdb() );
@@ -474,9 +670,16 @@
 			}
 		}
 
+		function handleFormEvent( event ) {
+			if ( event && isDebriefControlTarget( event.target ) ) {
+				debriefLive = true;
+			}
+			updateReadiness();
+		}
+
 		var formRoot = document.getElementById( 'post' ) || document;
-		formRoot.addEventListener( 'input', updateReadiness );
-		formRoot.addEventListener( 'change', updateReadiness );
+		formRoot.addEventListener( 'input', handleFormEvent );
+		formRoot.addEventListener( 'change', handleFormEvent );
 
 		function bindTinyMceEditor( editor ) {
 			if ( ! editor || editor._lunaraReadinessBound || typeof editor.on !== 'function' ) {
@@ -494,6 +697,7 @@
 				window.tinymce.on( 'AddEditor', function ( event ) {
 					if ( event && event.editor ) {
 						bindTinyMceEditor( event.editor );
+						updateReadiness();
 					}
 				} );
 			}

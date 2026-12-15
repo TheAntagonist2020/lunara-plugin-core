@@ -36,12 +36,14 @@ final class Lunara_Review_Workspace {
 			return;
 		}
 
-		$readiness_overrides = array();
+		$debrief_record      = Lunara_Debrief_Contract::record_from_review( $post->ID );
+		$readiness_overrides = array(
+			'debrief_record' => $debrief_record,
+		);
 		if ( isset( $post->post_content ) ) {
 			$readiness_overrides['post_content'] = (string) $post->post_content;
 		}
 		$readiness         = Lunara_Review_Readiness::evaluate( $post->ID, $readiness_overrides );
-		$debrief_record    = Lunara_Debrief_Contract::record_from_review( $post->ID );
 		$reviewed_movie_id = absint( $debrief_record['reviewed_film']['movie_id'] ?? 0 );
 		$reviewed_imdb_id  = (string) ( $debrief_record['reviewed_film']['imdb_title_id'] ?? '' );
 		$readiness_state   = $readiness['ready'] ? 'ready' : 'attention';

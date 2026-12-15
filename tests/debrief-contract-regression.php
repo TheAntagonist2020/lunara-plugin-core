@@ -479,4 +479,39 @@ lunara_debrief_test_assert_same(
     'lunara_debrief_oscars_summary filter must override downstream resolvers and normalize its URL fallback.'
 );
 
+// Non-scalar and boolean safety on normalize_role(), normalize_imdb_title_id(), and oscars_summary().
+foreach ( array( array(), array( 'tt0000011' ), new stdClass(), true, false, null ) as $non_scalar_input ) {
+    lunara_debrief_test_assert_same( '', Lunara_Debrief_Contract::normalize_role( $non_scalar_input ), 'normalize_role() must return empty string on non-scalar or boolean input.' );
+    lunara_debrief_test_assert_same( '', Lunara_Debrief_Contract::normalize_imdb_title_id( $non_scalar_input ), 'normalize_imdb_title_id() must return empty string on non-scalar or boolean input.' );
+    lunara_debrief_test_assert_same( Lunara_Debrief_Contract::empty_oscars_summary(), Lunara_Debrief_Contract::oscars_summary( $non_scalar_input ), 'oscars_summary() must return safe empty summary on non-scalar or boolean input.' );
+}
+
+// Negative, non-scalar, boolean, and non-finite counts must clamp to 0 instead of fabricating Oscar records.
+lunara_debrief_test_assert_same(
+    Lunara_Debrief_Contract::empty_oscars_summary(),
+    Lunara_Debrief_Contract::normalize_oscars_summary( array( 'nominations' => -5, 'wins' => -2, 'ceremonies' => -1 ), 'tt0000011' ),
+    'Negative Oscar counts must clamp to 0 and never fabricate positive records.'
+);
+lunara_debrief_test_assert_same(
+    Lunara_Debrief_Contract::empty_oscars_summary(),
+    Lunara_Debrief_Contract::normalize_oscars_summary( array( 'nominations' => array( 'bad' ), 'wins' => true, 'ceremonies' => 'invalid' ), 'tt0000011' ),
+    'Non-scalar, boolean, and non-numeric Oscar counts must clamp to 0.'
+);
+lunara_debrief_test_assert_same(
+    Lunara_Debrief_Contract::empty_oscars_summary(),
+    Lunara_Debrief_Contract::normalize_oscars_summary( array( 'nominations' => INF, 'wins' => NAN ), 'tt0000011' ),
+    'Non-finite floats in Oscar counts must clamp to 0.'
+);
+lunara_debrief_test_assert_same(
+    array(
+        'available'   => true,
+        'nominations' => 0,
+        'wins'        => 1,
+        'ceremonies'  => 1,
+        'url'         => '/oscars/title/tt0000011/',
+    ),
+    Lunara_Debrief_Contract::normalize_oscars_summary( array( 'available' => true, 'nominations' => 0, 'wins' => 1, 'ceremonies' => 1 ), 'tt0000011' ),
+    'Honorary/special Oscars with 0 nominations and 1 win must normalize cleanly.'
+);
+
 echo "Debrief contract regression checks passed.\n";

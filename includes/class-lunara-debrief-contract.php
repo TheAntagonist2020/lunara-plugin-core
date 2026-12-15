@@ -252,6 +252,10 @@ final class Lunara_Debrief_Contract {
      * @return string
      */
     public static function normalize_role( $role ) {
+        if ( ! is_scalar( $role ) || is_bool( $role ) ) {
+            return '';
+        }
+
         $role = strtolower( trim( (string) $role ) );
         $role = str_replace( array( ' ', '-' ), '_', $role );
         $role = preg_replace( '/[^a-z0-9_]/', '', $role );
@@ -280,6 +284,10 @@ final class Lunara_Debrief_Contract {
      * @return string
      */
     public static function normalize_imdb_title_id( $value ) {
+        if ( ! is_scalar( $value ) || is_bool( $value ) ) {
+            return '';
+        }
+
         $value = strtolower( trim( (string) $value ) );
 
         if ( preg_match( '/\b(tt\d{6,10})\b/', $value, $matches ) ) {
@@ -454,9 +462,9 @@ final class Lunara_Debrief_Contract {
         }
 
         $tt          = self::normalize_imdb_title_id( $imdb_id );
-        $nominations = absint( $summary['nominations'] ?? ( $summary['noms'] ?? 0 ) );
-        $wins        = absint( $summary['wins'] ?? 0 );
-        $ceremonies  = absint( $summary['ceremonies'] ?? 0 );
+        $nominations = self::non_negative_count( $summary['nominations'] ?? ( $summary['noms'] ?? 0 ) );
+        $wins        = self::non_negative_count( $summary['wins'] ?? 0 );
+        $ceremonies  = self::non_negative_count( $summary['ceremonies'] ?? 0 );
         $available   = array_key_exists( 'available', $summary )
             ? (bool) $summary['available']
             : ( $nominations > 0 || $wins > 0 || $ceremonies > 0 );
@@ -475,6 +483,33 @@ final class Lunara_Debrief_Contract {
             'ceremonies'  => $ceremonies,
             'url'         => $url,
         );
+    }
+
+    /**
+     * Coerce a numeric scalar to a non-negative integer count.
+     *
+     * Rejects booleans, non-scalars, non-finite values, and negatives so
+     * malformed payloads never fabricate positive Oscars counts.
+     *
+     * @param mixed $value Raw count value.
+     * @return int
+     */
+    private static function non_negative_count( $value ) {
+        if ( is_bool( $value ) ) {
+            return 0;
+        }
+        if ( is_int( $value ) || is_float( $value ) ) {
+            return is_finite( (float) $value ) && $value > 0 ? (int) $value : 0;
+        }
+        if ( is_string( $value ) ) {
+            $trimmed = trim( $value );
+            if ( '' !== $trimmed && is_numeric( $trimmed ) ) {
+                $numeric = (float) $trimmed;
+                return is_finite( $numeric ) && $numeric > 0 ? (int) $numeric : 0;
+            }
+        }
+
+        return 0;
     }
 
     /**

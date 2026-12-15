@@ -125,6 +125,7 @@ jobs:
           php tests/review-form-harvest-regression.php
           php tests/review-workspace-regression.php
           php tests/review-readiness-regression.php
+          php -d disable_functions=mb_convert_encoding,mb_check_encoding,iconv tests/review-readiness-regression.php
 
       - name: Review identity, artwork, and Site Studio contracts
         run: |
