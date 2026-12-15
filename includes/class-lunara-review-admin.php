@@ -10,6 +10,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once __DIR__ . '/class-lunara-review-metadata.php';
+require_once __DIR__ . '/class-lunara-review-readiness.php';
 
 final class Lunara_Review_Admin {
 
@@ -39,6 +40,7 @@ final class Lunara_Review_Admin {
 			'lunara_review_identity'     => __( 'Film Identity', 'lunara-core' ),
 			'lunara_review_score'        => __( 'Score', 'lunara-core' ),
 			'lunara_review_debrief'      => __( 'Debrief', 'lunara-core' ),
+			'lunara_review_readiness'    => __( 'Press Readiness', 'lunara-core' ),
 			'taxonomy-lunara_director'   => __( 'Director', 'lunara-core' ),
 			'taxonomy-lunara_review_year'=> __( 'Year', 'lunara-core' ),
 			'date'                       => isset( $columns['date'] ) ? $columns['date'] : __( 'Date', 'lunara-core' ),
@@ -93,6 +95,35 @@ final class Lunara_Review_Admin {
 				'published'  => __( 'Published', 'lunara-core' ),
 			);
 			echo '<span class="lunara-review-debrief-status is-' . esc_attr( $status ) . '">' . esc_html( $labels[ $status ] ) . '</span>';
+			return;
+		}
+
+		if ( 'lunara_review_readiness' === $column ) {
+			$report = Lunara_Review_Readiness::evaluate( $post_id );
+			if ( $report['ready'] ) {
+				echo '<span class="lunara-review-readiness-status is-ready">' . esc_html__( 'Press Ready', 'lunara-core' ) . '</span>';
+			} else {
+				echo '<span class="lunara-review-readiness-status is-needs-attention">'
+					. esc_html(
+						sprintf(
+							/* translators: 1: passed checks, 2: total required checks. */
+							__( '%1$d/%2$d Checks', 'lunara-core' ),
+							$report['passed_required'],
+							$report['total_required']
+						)
+					)
+					. '</span>';
+			}
+			echo '<br><span class="lunara-review-readiness-meta">'
+				. esc_html(
+					sprintf(
+						/* translators: 1: paired count, 2: word count. */
+						__( '%1$d/3 Debrief · %2$d words', 'lunara-core' ),
+						$report['paired_count'],
+						$report['word_count']
+					)
+				)
+				. '</span>';
 		}
 	}
 
@@ -208,7 +239,7 @@ final class Lunara_Review_Admin {
 		}
 		?>
 		<style>
-			.column-lunara_review_poster{width:58px}.column-lunara_review_poster img{display:block;width:40px;height:60px;object-fit:cover;border-radius:3px}.column-lunara_review_score{width:65px}.column-lunara_review_debrief{width:105px}.column-lunara_review_identity{width:150px}.lunara-review-debrief-status{display:inline-block;padding:3px 7px;border-radius:999px;background:#e5e7eb;color:#374151;font-size:11px;font-weight:700}.lunara-review-debrief-status.is-ready{background:#fef3c7;color:#92400e}.lunara-review-debrief-status.is-published{background:#d1fae5;color:#065f46}.lunara-review-missing{color:#b32d2e}.lunara-review-no-poster{color:#8c8f94}
+			.column-lunara_review_poster{width:58px}.column-lunara_review_poster img{display:block;width:40px;height:60px;object-fit:cover;border-radius:3px}.column-lunara_review_score{width:65px}.column-lunara_review_debrief{width:105px}.column-lunara_review_readiness{width:140px}.column-lunara_review_identity{width:150px}.lunara-review-debrief-status,.lunara-review-readiness-status{display:inline-block;padding:3px 7px;border-radius:999px;background:#e5e7eb;color:#374151;font-size:11px;font-weight:700}.lunara-review-debrief-status.is-ready{background:#fef3c7;color:#92400e}.lunara-review-debrief-status.is-published,.lunara-review-readiness-status.is-ready{background:#d1fae5;color:#065f46}.lunara-review-readiness-status.is-needs-attention{background:#fef3c7;color:#92400e}.lunara-review-readiness-meta{display:inline-block;margin-top:3px;color:#50575e;font-size:11px}.lunara-review-missing{color:#b32d2e}.lunara-review-no-poster{color:#8c8f94}
 		</style>
 		<?php
 	}

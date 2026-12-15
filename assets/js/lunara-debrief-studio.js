@@ -89,6 +89,14 @@
             button.className = 'lunara-debrief-result';
             button.setAttribute('data-lunara-debrief-movie-choice', String(id));
             button.setAttribute('data-label', text(movie.label));
+            button.setAttribute('data-status', text(movie.status));
+            button.setAttribute('data-imdb-id', text(movie.imdb_title_id));
+            button.setAttribute(
+                'data-public',
+                typeof movie.public !== 'undefined'
+                    ? (movie.public ? '1' : '0')
+                    : ((text(movie.status) === 'publish' && text(movie.imdb_title_id) !== '') ? '1' : '0')
+            );
             button.textContent = text(movie.label);
 
             if (movie.imdb_title_id) {
@@ -139,7 +147,7 @@
         });
     }
 
-    function choose(field, id, label) {
+    function choose(field, id, label, meta) {
         var select = field.querySelector('select[data-lunara-debrief-movie]');
         var input = part(field, 'search');
         var value = String(id);
@@ -158,6 +166,17 @@
             select.appendChild(option);
         }
         option.textContent = text(label);
+        if (meta) {
+            if (typeof meta.status === 'string') {
+                option.setAttribute('data-status', meta.status);
+            }
+            if (typeof meta.imdbId === 'string') {
+                option.setAttribute('data-imdb-id', meta.imdbId);
+            }
+            if (typeof meta.isPublic === 'string' && meta.isPublic !== '') {
+                option.setAttribute('data-public', meta.isPublic);
+            }
+        }
         select.value = value;
         select.dispatchEvent(new window.Event('change', { bubbles: true }));
 
@@ -224,6 +243,15 @@
         }
 
         event.preventDefault();
-        choose(field, choice.getAttribute('data-lunara-debrief-movie-choice'), choice.getAttribute('data-label'));
+        choose(
+            field,
+            choice.getAttribute('data-lunara-debrief-movie-choice'),
+            choice.getAttribute('data-label'),
+            {
+                status: text(choice.getAttribute('data-status')),
+                imdbId: text(choice.getAttribute('data-imdb-id')),
+                isPublic: text(choice.getAttribute('data-public'))
+            }
+        );
     });
 }());

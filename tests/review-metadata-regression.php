@@ -199,4 +199,44 @@ Lunara_Review_Image_Studio::save( 7, (object) array( 'post_type' => 'review' ), 
 $_POST = array();
 storage_assert( '' === $storage[7]['_lunara_review_hero_banner_caption'] && 'field_lunara_review_hero_banner_caption' === $storage[7]['__lunara_review_hero_banner_caption'], 'The actual Image Studio save records an explicit caption clear separately from its reference.' );
 storage_assert( 101 === $storage[7]['_lunara_review_image_hero_banner_id'] && 'custom' === $storage[7]['_lunara_review_image_mode_hero_banner'], 'Clearing a caption preserves the selected custom hero attachment and mode.' );
+
+// F2: Optional _lunara_screening_note stays outside the 15 historical ACF keys,
+// respects Lunara_Form_Copy untouched/incomplete/foreign-post guards, crosses the
+// WordPress slashing boundary cleanly, and deletes meta when deliberately cleared.
+storage_assert( ! isset( $fields['field_lunara_screening_note'] ), '_lunara_screening_note must stay outside Lunara_Review_Metadata::fields().' );
+$screening_text = "Screened at Critic's Guild \\ press preview.";
+$_POST = storage_review_form(
+    array( 'lunara_screening_note' => '' ),
+    array( 'lunara_screening_note' => $screening_text )
+);
+storage_native_save( 7 );
+$_POST = array();
+storage_assert( $screening_text === ( $storage[7]['_lunara_screening_note'] ?? '' ), 'An edited screening disclosure saves across the WordPress slashing boundary.' );
+
+// An untouched older form never overwrites a newer screening note.
+$storage[7]['_lunara_screening_note'] = 'Updated elsewhere before save.';
+$_POST = storage_review_form( array( 'lunara_screening_note' => '' ) );
+storage_native_save( 7 );
+$_POST = array();
+storage_assert( 'Updated elsewhere before save.' === $storage[7]['_lunara_screening_note'], 'An untouched screening note copy leaves stored disclosure untouched.' );
+
+// An incomplete form (no _end marker) or a foreign post_ID leaves _lunara_screening_note untouched.
+$_POST = storage_review_form( array( 'lunara_screening_note' => 'Updated elsewhere before save.' ), array( 'lunara_screening_note' => 'Should be ignored' ) );
+unset( $_POST[ Lunara_Form_Copy::REVIEW_CONTROLS . '_end' ] );
+storage_native_save( 7 );
+$_POST = storage_review_form( array( 'lunara_screening_note' => 'Updated elsewhere before save.' ), array( 'lunara_screening_note' => 'Wrong post' ) );
+$_POST['post_ID'] = 88;
+storage_native_save( 7 );
+$_POST = array();
+storage_assert( 'Updated elsewhere before save.' === $storage[7]['_lunara_screening_note'], 'Incomplete or foreign-post forms never alter _lunara_screening_note.' );
+
+// Deliberately clearing the textarea removes the meta row.
+$_POST = storage_review_form(
+    array( 'lunara_screening_note' => 'Updated elsewhere before save.' ),
+    array( 'lunara_screening_note' => '   ' )
+);
+storage_native_save( 7 );
+$_POST = array();
+storage_assert( ! array_key_exists( '_lunara_screening_note', $storage[7] ), 'Deliberately clearing _lunara_screening_note deletes the post meta row.' );
+
 echo "Review metadata storage: {$storage_checks} checks passed.\n";

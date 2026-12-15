@@ -86,6 +86,43 @@ final class Lunara_Debrief_CLI {
     }
 
     /**
+     * Audit published Reviews that have fewer than three complete Debrief pairings.
+     *
+     * ## OPTIONS
+     *
+     * [--post-status=<status>]
+     * : Review status to scan. Defaults to publish.
+     *
+     * [--review-id=<ids>]
+     * : Comma-separated Review IDs.
+     *
+     * [--limit=<number>]
+     * : Maximum Reviews to scan.
+     *
+     * [--offset=<number>]
+     * : Number of Reviews to skip.
+     *
+     * [--format=<format>]
+     * : summary or json. Defaults to summary.
+     *
+     * @param array<int,string>    $args Positional arguments.
+     * @param array<string,mixed> $assoc_args Named arguments.
+     */
+    public function audit( $args, $assoc_args ) {
+        unset( $args );
+        self::reject_apply( $assoc_args );
+
+        try {
+            $report = Lunara_Debrief_Reconciliation::audit( self::service_args( $assoc_args, 'publish' ) );
+        } catch ( Exception $error ) {
+            WP_CLI::error( $error->getMessage() );
+            return;
+        }
+
+        self::render_audit( $report, self::format( $assoc_args ) );
+    }
+
+    /**
      * Report private, explainable local Movie candidates for one Review.
      *
      * ## OPTIONS
@@ -188,10 +225,11 @@ final class Lunara_Debrief_CLI {
     /**
      * Convert CLI arguments into service arguments.
      *
-     * @param array<string,mixed> $assoc_args CLI arguments.
+     * @param array<string,mixed> $assoc_args          CLI arguments.
+     * @param string              $default_post_status Default Review status when omitted.
      * @return array<string,mixed>
      */
-    private static function service_args( $assoc_args ) {
+    private static function service_args( $assoc_args, $default_post_status = 'any' ) {
         $review_ids_supplied = array_key_exists( 'review-id', $assoc_args );
         $review_ids = array();
         if ( $review_ids_supplied ) {
@@ -200,7 +238,7 @@ final class Lunara_Debrief_CLI {
         }
 
         return array(
-            'post_status'         => isset( $assoc_args['post-status'] ) ? (string) $assoc_args['post-status'] : 'any',
+            'post_status'         => isset( $assoc_args['post-status'] ) ? (string) $assoc_args['post-status'] : $default_post_status,
             'review_ids'          => $review_ids,
             'review_ids_supplied' => $review_ids_supplied,
             'limit'               => self::integer_option( $assoc_args, 'limit', false ),
@@ -293,9 +331,50 @@ final class Lunara_Debrief_CLI {
         WP_CLI::line( 'Missing references: ' . (int) $pack['summary']['missing_reference_occurrences'] );
         WP_CLI::line( 'Conflict Reviews: ' . (int) $pack['summary']['conflict_reviews'] );
         WP_CLI::line( 'Auto-migratable Reviews: ' . (int) $pack['summary']['auto_migratable_reviews'] );
+        WP_CLI::line( 'Published Reviews needing backfill (<3 pairings): ' . (int) ( $pack['summary']['incomplete_published_reviews'] ?? 0 ) );
         WP_CLI::line( 'Writes performed: 0' );
         WP_CLI::line( 'Source plan hash: ' . $pack['source_plan_hash'] );
         WP_CLI::line( 'Pack hash: ' . $pack['pack_hash'] );
+        WP_CLI::line( 'No data changed.' );
+    }
+
+    /**
+     * Print a published-Review backfill audit report or compact summary.
+     *
+     * @param array<string,mixed> $report Audit report.
+     * @param string              $format Output format.
+     */
+    private static function render_audit( $report, $format ) {
+        if ( 'json' === $format ) {
+            WP_CLI::line( Lunara_Debrief_Migration::stable_json( $report, true ) );
+            return;
+        }
+
+        $role_defs = Lunara_Debrief_Contract::roles();
+
+        WP_CLI::line( 'Lunara Film Debrief backfill audit' );
+        WP_CLI::line( 'Reviews scanned: ' . (int) $report['summary']['reviews_scanned'] );
+        WP_CLI::line( 'Published Reviews scanned: ' . (int) $report['summary']['published_reviews_scanned'] );
+        WP_CLI::line( 'Complete published Reviews (3/3): ' . (int) $report['summary']['complete_published_reviews'] );
+        WP_CLI::line( 'Published Reviews under 3 pairings: ' . (int) $report['summary']['incomplete_published_reviews'] );
+
+        foreach ( $report['backfill_queue'] as $item ) {
+            $missing_labels = array();
+            foreach ( (array) ( $item['missing_roles'] ?? array() ) as $role_key ) {
+                $missing_labels[] = isset( $role_defs[ $role_key ]['label'] ) ? $role_defs[ $role_key ]['label'] : (string) $role_key;
+            }
+            WP_CLI::line(
+                '#' . (int) $item['review_id']
+                . ' | ' . (string) $item['post_status']
+                . ' | ' . (int) $item['paired_count'] . '/3 pairings'
+                . ' | missing: ' . implode( ', ', $missing_labels )
+                . ' | ' . (string) $item['post_title']
+            );
+        }
+
+        WP_CLI::line( 'Writes performed: 0' );
+        WP_CLI::line( 'Source plan hash: ' . $report['source_plan_hash'] );
+        WP_CLI::line( 'Audit hash: ' . $report['audit_hash'] );
         WP_CLI::line( 'No data changed.' );
     }
 

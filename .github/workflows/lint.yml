@@ -83,6 +83,7 @@ jobs:
           node tests/review-draft-import-browser.js
           node tests/review-draft-editor-browser.js
           node tests/debrief-studio-browser.js
+          node tests/review-readiness-browser.js
           node tests/meta-fields-browser.js
 
       - name: Debrief data contracts
@@ -123,6 +124,8 @@ jobs:
           php tests/review-draft-import-admin-regression.php
           php tests/review-form-harvest-regression.php
           php tests/review-workspace-regression.php
+          php tests/review-readiness-regression.php
+          php -d disable_functions=mb_convert_encoding,mb_check_encoding,iconv tests/review-readiness-regression.php
 
       - name: Review identity, artwork, and Site Studio contracts
         run: |
@@ -153,6 +156,7 @@ jobs:
           LUNARA_FIELD_PLUGIN=absent php tests/graph-growth-identity-regression.php
           LUNARA_FIELD_PLUGIN=absent php tests/review-image-studio-regression.php
           LUNARA_FIELD_PLUGIN=absent php tests/review-library-identity-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/review-readiness-regression.php
 
       - name: PHP syntax
         run: |

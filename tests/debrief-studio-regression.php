@@ -488,7 +488,12 @@ lunara_studio_assert_same(
 lunara_studio_assert_same( 'Theme "reason" & more.', $xpath->evaluate( 'string(//textarea[@name="lunara_debrief_studio[theme_echo_note]"])' ), 'A saved reason must be shown in its textarea.' );
 lunara_studio_assert_same( '11', $xpath->evaluate( 'string(//select[@name="lunara_debrief_studio[theme_echo_movie]"]/option[@selected]/@value)' ), 'The saved Film Dossier must be the selected option.' );
 lunara_studio_assert_same( 'Theme Film (2020)', $xpath->evaluate( 'string(//select[@name="lunara_debrief_studio[theme_echo_movie]"]/option[@selected])' ), 'The saved Film Dossier is named by title and year.' );
+lunara_studio_assert_same( 'publish', $xpath->evaluate( 'string(//select[@name="lunara_debrief_studio[theme_echo_movie]"]/option[@selected]/@data-status)' ), 'Published companion option carries data-status="publish".' );
+lunara_studio_assert_same( 'tt0000011', $xpath->evaluate( 'string(//select[@name="lunara_debrief_studio[theme_echo_movie]"]/option[@selected]/@data-imdb-id)' ), 'Published companion option carries its normalized IMDb ID.' );
+lunara_studio_assert_same( '1', $xpath->evaluate( 'string(//select[@name="lunara_debrief_studio[theme_echo_movie]"]/option[@selected]/@data-public)' ), 'Published complete companion option carries data-public="1".' );
 lunara_studio_assert_same( 'Draft Film (2025) - Draft', $xpath->evaluate( 'string(//select[@name="lunara_debrief_studio[counter_program_movie]"]/option[@selected])' ), 'A saved draft Film Dossier must say that it is a draft.' );
+lunara_studio_assert_same( 'draft', $xpath->evaluate( 'string(//select[@name="lunara_debrief_studio[counter_program_movie]"]/option[@selected]/@data-status)' ), 'Draft companion option carries data-status="draft".' );
+lunara_studio_assert_same( '0', $xpath->evaluate( 'string(//select[@name="lunara_debrief_studio[counter_program_movie]"]/option[@selected]/@data-public)' ), 'Draft companion option carries data-public="0".' );
 lunara_studio_assert_same( 0, $xpath->query( '//select[@name="lunara_debrief_studio[career_context_movie]"]/option[@selected]' )->length, 'An empty pairing has no selected film.' );
 lunara_studio_assert_same( 3, $xpath->query( '//select[@data-lunara-debrief-movie]/option[@value=""]' )->length, 'Every picker must offer "no film", so a pairing can be cleared.' );
 lunara_studio_assert_same( 3, $xpath->query( '//input[@type="search"][@data-lunara-debrief-movie-search]' )->length, 'Every film field has a search box.' );
@@ -873,10 +878,14 @@ $found_ids = array_column( $found->data['movies'], 'id' );
 lunara_studio_assert_same( array( 10, 11, 12, 13, 14, 16, 17 ), $found_ids, 'The search returns published and draft Film Dossiers only: no other post type, no private or trashed film.' );
 $draft_row = $found->data['movies'][ array_search( 14, $found_ids, true ) ];
 lunara_studio_assert_same(
-    array( 'id' => 14, 'title' => 'Draft Film', 'year' => '2025', 'imdb_title_id' => 'tt0000014', 'status' => 'draft', 'label' => 'Draft Film (2025) - Draft' ),
+    array( 'id' => 14, 'title' => 'Draft Film', 'year' => '2025', 'imdb_title_id' => 'tt0000014', 'status' => 'draft', 'public' => false, 'label' => 'Draft Film (2025) - Draft' ),
     $draft_row,
-    'Each result carries the ID, the title, the year, the IMDb ID, the status and a label.'
+    'Each result carries the ID, the title, the year, the IMDb ID, the status, public renderability, and a label.'
 );
+lunara_studio_assert_same( true, Lunara_Debrief_Studio::movie_choice( 11 )['public'] ?? null, 'A complete published Movie reports public=true.' );
+foreach ( array( 14, 15, 16, 17, 18, 19 ) as $non_public_id ) {
+    lunara_studio_assert_same( false, Lunara_Debrief_Studio::movie_choice( $non_public_id )['public'] ?? null, "Unrenderable Movie #{$non_public_id} must report public=false." );
+}
 lunara_studio_assert_same( array( 12 ), array_column( lunara_studio_search( array_merge( $valid_search, array( 'term' => ' TT0000012 ' ) ) )->data['movies'], 'id' ), 'An IMDb title ID finds exactly that Film Dossier.' );
 lunara_studio_assert_same( array( 13 ), array_column( lunara_studio_search( array_merge( $valid_search, array( 'term' => 'career <b>film</b>' ) ) )->data['movies'], 'id' ), 'The search text is sanitized before it is used.' );
 lunara_studio_assert_same( array(), lunara_studio_search( array_merge( $valid_search, array( 'term' => 'f' ) ) )->data['movies'], 'One character is too short to search.' );
@@ -968,5 +977,70 @@ lunara_studio_assert_same( 'Theme Film (2020) tt0000011. Legacy theme reason.', 
 $legacy_record = Lunara_Debrief_Contract::record_from_review( 99 );
 lunara_studio_assert_same( 11, $legacy_record['pairings'][0]['film']['movie_id'], 'With empty Studio fields the public reader still falls back to the legacy film.' );
 lunara_studio_assert_same( 'Legacy theme reason.', $legacy_record['pairings'][0]['editorial_reason'], 'With empty Studio fields the public reader still falls back to the legacy reason.' );
+
+// F1 + F3 + F4 behavior checks in Studio markup and saved preview.
+lunara_studio_assert_true( false !== strpos( $html, 'Theme Echo Film' ), 'Studio must label the first pairing picker Theme Echo Film.' );
+lunara_studio_assert_true( false !== strpos( $html, 'Counter Program Film' ), 'Studio must label the second pairing picker Counter Program Film.' );
+lunara_studio_assert_true( false !== strpos( $html, 'Career Context Film' ), 'Studio must label the third pairing picker Career Context Film.' );
+lunara_studio_assert_true( false !== strpos( $preview_html, '<p class="lunara-pair-preview-role">Theme Echo</p>' ), 'Preview cards must display the full Theme Echo label.' );
+lunara_studio_assert_true( false !== strpos( $preview_html, '<p class="lunara-pair-preview-role">Counter Program</p>' ), 'Preview cards must display the full Counter Program label.' );
+lunara_studio_assert_true( false !== strpos( $preview_html, '<p class="lunara-pair-preview-role">Career Context</p>' ), 'Preview cards must display the full Career Context label.' );
+lunara_studio_assert_true( false !== strpos( $preview_html, 'data-lunara-debrief-press-readiness' ), 'Studio preview must render the Press & Debrief Readiness summary.' );
+lunara_studio_assert_true( false !== strpos( $preview_html, 'https://example.test/oscars/title/tt0000012/' ), 'Studio preview must link resolved Oscars summaries to their Ledger URL.' );
+
+// Honorary/Special Academy Awards (0 noms / 1 win) render their Oscar Ledger chip cleanly,
+// and pairing_preview_html() does not re-query oscars_summary() when pairings already resolved it.
+$honorary_preview = Lunara_Debrief_Studio::pairing_preview_html(
+    99,
+    array(
+        array(
+            'role'             => 'theme_echo',
+            'film'             => array( 'movie_id' => 11, 'imdb_title_id' => 'tt0000011', 'title' => 'Theme Film', 'year' => '2020' ),
+            'editorial_reason' => 'Honorary winner pairing.',
+            'oscars'           => array(
+                'available'   => true,
+                'nominations' => 0,
+                'wins'        => 1,
+                'ceremonies'  => 1,
+                'url'         => 'https://example.test/oscars/title/tt0000011/',
+            ),
+        ),
+    )
+);
+lunara_studio_assert_true( false !== strpos( $honorary_preview, 'Oscar Ledger: 0 noms / 1 wins' ), 'Honorary/Special Oscar records with 0 nominations and 1 win must render the Oscar Ledger chip.' );
+lunara_studio_assert_true( false !== strpos( $honorary_preview, 'https://example.test/oscars/title/tt0000011/' ), 'Honorary/Special Oscar chip must link to the Ledger URL.' );
+
+// Missing Film Dossier option carries data-status="missing" and data-public="0".
+$GLOBALS['lunara_studio_test']['meta'][99]['career_context_movie'] = '4040';
+$missing_xpath = lunara_studio_xpath( lunara_studio_render( 99 ) );
+lunara_studio_assert_same( 'missing', $missing_xpath->evaluate( 'string(//select[@name="lunara_debrief_studio[career_context_movie]"]/option[@selected]/@data-status)' ), 'Missing Film Dossier option carries data-status="missing".' );
+lunara_studio_assert_same( '0', $missing_xpath->evaluate( 'string(//select[@name="lunara_debrief_studio[career_context_movie]"]/option[@selected]/@data-public)' ), 'Missing Film Dossier option carries data-public="0".' );
+
+// Single oscars_summary() call per pairing when rendering saved preview (no redundant second call on available=false).
+if ( ! class_exists( 'AAT_Read_API', false ) ) {
+    class AAT_Read_API {
+        public static $calls = array();
+        public static function entity_summary( $tt ) {
+            self::$calls[] = $tt;
+            return array( 'available' => false, 'nominations' => 0, 'wins' => 0, 'ceremonies' => 0, 'url' => '' );
+        }
+    }
+}
+$GLOBALS['lunara_studio_test']['meta'][99] = array(
+    '_lunara_imdb_title_id' => 'tt0000010',
+    '_lunara_year'          => '2024',
+    'debrief_status'        => 'ready',
+    'theme_echo_movie'      => '11',
+    'theme_echo_note'       => 'Theme reason.',
+    'counter_program_movie' => '12',
+    'counter_program_note'  => 'Counter reason.',
+    'career_context_movie'  => '13',
+    'career_context_note'   => 'Career reason.',
+);
+AAT_Read_API::$calls = array();
+ob_start();
+Lunara_Debrief_Studio::render_preview( 99 );
+ob_end_clean();
+lunara_studio_assert_same( array( 'tt0000011', 'tt0000012', 'tt0000013' ), AAT_Read_API::$calls, 'render_preview() must query oscars_summary() once per companion film without redundant re-queries.' );
 
 echo 'Debrief Studio regression checks passed (' . $GLOBALS['lunara_studio_test']['checks'] . " checks).\n";

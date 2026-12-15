@@ -3,7 +3,7 @@
  * Plugin Name: Lunara Film Core
  * Plugin URI: https://lunarafilm.com
  * Description: Core content models and editorial tools for Lunara Film.
- * Version: 0.9.0
+ * Version: 0.10.0
  * Author: Lunara Film (Dalton Johnson)
  * Author URI: https://lunarafilm.com
  * License: GPL v2 or later
@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'LUNARA_CORE_VERSION', '0.9.0' );
+define( 'LUNARA_CORE_VERSION', '0.10.0' );
 define( 'LUNARA_CORE_FILE', __FILE__ );
 define( 'LUNARA_CORE_DIR', plugin_dir_path( __FILE__ ) );
 define( 'LUNARA_CORE_URL', plugin_dir_url( __FILE__ ) );
@@ -28,6 +28,7 @@ require_once LUNARA_CORE_DIR . 'includes/class-lunara-form-copy.php';
 // fields. It registers the existing meta keys; it migrates nothing.
 require_once LUNARA_CORE_DIR . 'includes/class-lunara-entity-meta.php';
 require_once LUNARA_CORE_DIR . 'includes/class-lunara-debrief-contract.php';
+require_once LUNARA_CORE_DIR . 'includes/class-lunara-review-readiness.php';
 Lunara_Entity_Meta::init();
 require_once LUNARA_CORE_DIR . 'includes/class-lunara-core-site-studio-bridge.php';
 Lunara_Core_Site_Studio_Bridge::init();
@@ -85,6 +86,7 @@ final class Lunara_Core {
             Lunara_Review_Admin::init();
             require_once LUNARA_CORE_DIR . 'includes/class-lunara-review-workspace.php';
             Lunara_Review_Workspace::init();
+            Lunara_Review_Readiness::init();
             // Native editor boxes for Film Dossier, Talent Profile and
             // Ledger Entry fields.
             require_once LUNARA_CORE_DIR . 'includes/class-lunara-entity-admin.php';
@@ -431,6 +433,8 @@ final class Lunara_Core {
         $year           = Lunara_Review_Metadata::read( $post->ID, '_lunara_year' );
         $imdb_review_id = Lunara_Review_Metadata::read( $post->ID, '_lunara_imdb_title_id' );
         $where          = Lunara_Review_Metadata::read( $post->ID, '_lunara_where' );
+        $screening_raw  = get_post_meta( $post->ID, '_lunara_screening_note', true );
+        $screening_note = is_scalar( $screening_raw ) ? (string) $screening_raw : '';
         $theme_echo            = Lunara_Review_Metadata::read( $post->ID, '_lunara_theme_echo' );
         $counter               = Lunara_Review_Metadata::read( $post->ID, '_lunara_counter_program' );
         $craft                 = Lunara_Review_Metadata::read( $post->ID, '_lunara_career_context' );
@@ -492,12 +496,19 @@ final class Lunara_Core {
             <label for="lunara_where"><?php esc_html_e( 'Where to Watch', 'lunara-core' ); ?></label>
             <input type="text" id="lunara_where" name="lunara_where" value="<?php echo esc_attr( $where ); ?>" placeholder="Netflix, Max, Theaters" autocomplete="off">
         </div>
+
+        <div class="lunara-meta-field">
+            <label for="lunara_screening_note"><?php esc_html_e( 'Screening / Embargo Disclosure (Optional)', 'lunara-core' ); ?></label>
+            <textarea id="lunara_screening_note" name="lunara_screening_note" rows="2" placeholder="<?php esc_attr_e( 'e.g. Screened via official press screener prior to theatrical release.', 'lunara-core' ); ?>" autocomplete="off"><?php echo esc_textarea( $screening_note ); ?></textarea>
+            <p class="description"><?php esc_html_e( 'Optional press transparency note shown above the review body on Lunara Film when filled.', 'lunara-core' ); ?></p>
+        </div>
         <?php
         // A hidden copy of each control above. See Lunara_Form_Copy.
         Lunara_Form_Copy::input( Lunara_Form_Copy::REVIEW_CONTROLS . '[lunara_score]', $score );
         Lunara_Form_Copy::select( Lunara_Form_Copy::REVIEW_CONTROLS . '[lunara_year]', $year_options );
         Lunara_Form_Copy::input( Lunara_Form_Copy::REVIEW_CONTROLS . '[lunara_imdb_title_id]', $imdb_review_id );
         Lunara_Form_Copy::input( Lunara_Form_Copy::REVIEW_CONTROLS . '[lunara_where]', $where );
+        Lunara_Form_Copy::textarea( Lunara_Form_Copy::REVIEW_CONTROLS . '[lunara_screening_note]', $screening_note );
         ?>
 
         <?php if ( ! class_exists( 'Lunara_Debrief_Studio' ) || ! Lunara_Debrief_Studio::is_available() ) : ?>
@@ -505,19 +516,19 @@ final class Lunara_Core {
             <h4><?php esc_html_e( 'PAIR IT WITH', 'lunara-core' ); ?></h4>
 
             <div class="lunara-meta-field">
-                <label for="lunara_theme_echo"><?php esc_html_e( 'Echo', 'lunara-core' ); ?></label>
+                <label for="lunara_theme_echo"><?php esc_html_e( 'Theme Echo', 'lunara-core' ); ?></label>
                 <input type="text" id="lunara_theme_echo" name="lunara_theme_echo" value="<?php echo esc_attr( $theme_echo ); ?>" placeholder="Film that shares thematic DNA" autocomplete="off">
                 <p class="description"><?php esc_html_e( 'Optionally append a tt-id or IMDb URL for direct links.', 'lunara-core' ); ?></p>
             </div>
 
             <div class="lunara-meta-field">
-                <label for="lunara_counter_program"><?php esc_html_e( 'Counter', 'lunara-core' ); ?></label>
+                <label for="lunara_counter_program"><?php esc_html_e( 'Counter Program', 'lunara-core' ); ?></label>
                 <input type="text" id="lunara_counter_program" name="lunara_counter_program" value="<?php echo esc_attr( $counter ); ?>" placeholder="Film that offers opposing perspective" autocomplete="off">
                 <p class="description"><?php esc_html_e( 'Optionally append a tt-id or IMDb URL for direct links.', 'lunara-core' ); ?></p>
             </div>
 
             <div class="lunara-meta-field">
-                <label for="lunara_career_context"><?php esc_html_e( 'Context (Optional)', 'lunara-core' ); ?></label>
+                <label for="lunara_career_context"><?php esc_html_e( 'Career Context', 'lunara-core' ); ?></label>
                 <input type="text" id="lunara_career_context" name="lunara_career_context" value="<?php echo esc_attr( $craft ); ?>" placeholder="Film that clarifies this artist's career or creative trajectory" autocomplete="off">
                 <p class="description"><?php esc_html_e( 'Optionally append a tt-id or IMDb URL for direct links.', 'lunara-core' ); ?></p>
             </div>
@@ -530,9 +541,9 @@ final class Lunara_Core {
                 echo lunara_render_pair_it_with_admin_preview(
                     $post->ID,
                     array(
-                        __( 'Echo', 'lunara-core' )    => $theme_echo,
-                        __( 'Counter', 'lunara-core' ) => $counter,
-                        __( 'Context', 'lunara-core' ) => $craft,
+                        __( 'Theme Echo', 'lunara-core' )      => $theme_echo,
+                        __( 'Counter Program', 'lunara-core' ) => $counter,
+                        __( 'Career Context', 'lunara-core' )  => $craft,
                     )
                 );
             }
@@ -608,7 +619,7 @@ final class Lunara_Core {
         // left alone.
         $copies = Lunara_Form_Copy::posted( Lunara_Form_Copy::REVIEW_CONTROLS );
         $posted = array();
-        foreach ( array( 'lunara_score', 'lunara_year', 'lunara_imdb_title_id', 'lunara_where', 'lunara_theme_echo', 'lunara_counter_program', 'lunara_career_context' ) as $field ) {
+        foreach ( array( 'lunara_score', 'lunara_year', 'lunara_imdb_title_id', 'lunara_where', 'lunara_screening_note', 'lunara_theme_echo', 'lunara_counter_program', 'lunara_career_context' ) as $field ) {
             if ( isset( $_POST[ $field ] ) && is_scalar( $_POST[ $field ] ) ) {
                 $posted[ $field ] = wp_unslash( $_POST[ $field ] );
             }
@@ -616,6 +627,21 @@ final class Lunara_Core {
         foreach ( array( 'lunara_score', 'lunara_year', 'lunara_imdb_title_id', 'lunara_where', 'lunara_theme_echo', 'lunara_counter_program' ) as $field ) {
             if ( null !== $copies && isset( $posted[ $field ] ) && ! Lunara_Form_Copy::is_untouched( $posted, $copies, $field, Lunara_Form_Copy::REVIEW_CONTROLS ) ) {
                 Lunara_Review_Metadata::write( $post_id, '_' . $field, $posted[ $field ] );
+            }
+        }
+        if ( null !== $copies
+            && isset( $posted['lunara_screening_note'] )
+            && ! Lunara_Form_Copy::is_untouched( $posted, $copies, 'lunara_screening_note', Lunara_Form_Copy::REVIEW_CONTROLS )
+        ) {
+            $screening_note = sanitize_textarea_field( $posted['lunara_screening_note'] );
+            if ( '' === trim( (string) $screening_note ) ) {
+                delete_post_meta( $post_id, '_lunara_screening_note' );
+            } else {
+                update_post_meta(
+                    $post_id,
+                    '_lunara_screening_note',
+                    function_exists( 'wp_slash' ) ? wp_slash( $screening_note ) : addslashes( $screening_note )
+                );
             }
         }
 

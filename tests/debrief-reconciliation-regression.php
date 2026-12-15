@@ -311,4 +311,276 @@ $cli_source = file_get_contents( dirname( __DIR__ ) . '/includes/class-lunara-de
 lunara_reconciliation_assert_true( false !== strpos( $cli_source, 'public function reconcile' ), 'WP-CLI adapter must expose the reconcile command.' );
 lunara_reconciliation_assert_true( false !== strpos( $cli_source, 'Lunara_Debrief_Reconciliation::build_pack' ), 'The reconcile command must use the canonical pack service.' );
 
+// F5: Reconciliation pack isolates published Reviews with <3 pairings (excluding drafts like 104).
+lunara_reconciliation_assert_same( 4, $pack['summary']['incomplete_published_reviews'], 'Published under-paired Reviews must be counted separately from drafts.' );
+lunara_reconciliation_assert_same(
+    array( 100, 101, 102, 103 ),
+    array_column( $pack['queues']['incomplete_published'], 'review_id' ),
+    'Draft Review 104 must be excluded from incomplete_published while published under-paired Reviews are sorted by ID.'
+);
+lunara_reconciliation_assert_same(
+    array( 'theme_echo', 'counter_program', 'career_context' ),
+    $pack['queues']['incomplete_published'][1]['missing_roles'],
+    'Missing roles must preserve fixed canonical editorial order.'
+);
+
+// F5: Dedicated backfill audit across 0/1/2/3 pairings, duplicate companion, self-pairing, and draft exclusion.
+$projected_role = static function ( $role, $movie_id, $imdb_id, $reason ) {
+    return array(
+        'role'             => $role,
+        'projected_film'   => array( 'movie_id' => $movie_id, 'imdb_title_id' => $imdb_id ),
+        'projected_reason' => $reason,
+        'issue_codes'      => array(),
+    );
+};
+$audit_census = array(
+    'schema' => Lunara_Debrief_Migration::SCHEMA_VERSION,
+    'mode'   => 'census',
+    'run'    => array(
+        'run_id'           => 'debrief-audit-fixture',
+        'generated_at_utc' => '2026-12-15T00:00:00Z',
+        'arguments'        => array( 'post_status' => 'any' ),
+    ),
+    'summary' => array(
+        'reviews_scanned'      => 7,
+        'planned_field_writes' => 0,
+        'writes_performed'     => 0,
+    ),
+    'reviews' => array(
+        // 3/3 complete published Review (excluded from backfill_queue).
+        array(
+            'review_id'      => 200,
+            'post_status'    => 'publish',
+            'post_title'     => 'Complete Published Review',
+            'source_hash'    => hash( 'sha256', '200' ),
+            'classification' => 'already_migrated',
+            'reviewed_film'  => array( 'normalized_imdb' => 'tt0000200', 'resolved_film' => array( 'movie_id' => 20, 'imdb_title_id' => 'tt0000200' ) ),
+            'roles'          => array(
+                'theme_echo'      => $projected_role( 'theme_echo', 21, 'tt0000021', 'Theme reason.' ),
+                'counter_program' => $projected_role( 'counter_program', 22, 'tt0000022', 'Counter reason.' ),
+                'career_context'  => $projected_role( 'career_context', 23, 'tt0000023', 'Career reason.' ),
+            ),
+        ),
+        // 0/3 published Review.
+        array(
+            'review_id'      => 201,
+            'post_status'    => 'publish',
+            'post_title'     => 'Zero Pairings Review',
+            'source_hash'    => hash( 'sha256', '201' ),
+            'classification' => 'no_debrief_data',
+            'reviewed_film'  => array( 'normalized_imdb' => 'tt0000201' ),
+            'roles'          => array(
+                'theme_echo'      => $projected_role( 'theme_echo', 0, '', '' ),
+                'counter_program' => $projected_role( 'counter_program', 0, '', '' ),
+                'career_context'  => $projected_role( 'career_context', 0, '', '' ),
+            ),
+        ),
+        // 1/3 published Review.
+        array(
+            'review_id'      => 202,
+            'post_status'    => 'publish',
+            'post_title'     => 'One Pairing Review',
+            'source_hash'    => hash( 'sha256', '202' ),
+            'classification' => 'missing_imdb',
+            'reviewed_film'  => array( 'normalized_imdb' => 'tt0000202' ),
+            'roles'          => array(
+                'theme_echo'      => $projected_role( 'theme_echo', 21, 'tt0000021', 'Theme reason.' ),
+                'counter_program' => $projected_role( 'counter_program', 0, '', '' ),
+                'career_context'  => $projected_role( 'career_context', 0, '', '' ),
+            ),
+        ),
+        // 2/3 published Review (missing Career Context reason).
+        array(
+            'review_id'      => 203,
+            'post_status'    => 'publish',
+            'post_title'     => 'Two Pairings Review',
+            'source_hash'    => hash( 'sha256', '203' ),
+            'classification' => 'missing_reason',
+            'reviewed_film'  => array( 'normalized_imdb' => 'tt0000203' ),
+            'roles'          => array(
+                'theme_echo'      => $projected_role( 'theme_echo', 21, 'tt0000021', 'Theme reason.' ),
+                'counter_program' => $projected_role( 'counter_program', 22, 'tt0000022', 'Counter reason.' ),
+                'career_context'  => $projected_role( 'career_context', 23, 'tt0000023', '' ),
+            ),
+        ),
+        // Duplicate companion movie (3 slots filled, only 2 unique -> must enter backfill queue).
+        array(
+            'review_id'      => 204,
+            'post_status'    => 'publish',
+            'post_title'     => 'Duplicate Companion Review',
+            'source_hash'    => hash( 'sha256', '204' ),
+            'classification' => 'duplicate_companion',
+            'reviewed_film'  => array( 'normalized_imdb' => 'tt0000204' ),
+            'roles'          => array(
+                'theme_echo'      => $projected_role( 'theme_echo', 21, 'tt0000021', 'Theme reason.' ),
+                'counter_program' => $projected_role( 'counter_program', 21, 'tt0000021', 'Duplicate film.' ),
+                'career_context'  => $projected_role( 'career_context', 23, 'tt0000023', 'Career reason.' ),
+            ),
+        ),
+        // Self-pairing (Theme Echo matches reviewed film -> only 2 valid pairings).
+        array(
+            'review_id'      => 205,
+            'post_status'    => 'publish',
+            'post_title'     => 'Self Pairing Review',
+            'source_hash'    => hash( 'sha256', '205' ),
+            'classification' => 'self_pairing',
+            'reviewed_film'  => array( 'normalized_imdb' => 'tt0000021', 'resolved_film' => array( 'movie_id' => 21, 'imdb_title_id' => 'tt0000021' ) ),
+            'roles'          => array(
+                'theme_echo'      => $projected_role( 'theme_echo', 21, 'tt0000021', 'Self.' ),
+                'counter_program' => $projected_role( 'counter_program', 22, 'tt0000022', 'Counter reason.' ),
+                'career_context'  => $projected_role( 'career_context', 23, 'tt0000023', 'Career reason.' ),
+            ),
+        ),
+        // Draft 0/3 Review (excluded from published backfill audit).
+        array(
+            'review_id'      => 206,
+            'post_status'    => 'draft',
+            'post_title'     => 'Draft Unpaired Review',
+            'source_hash'    => hash( 'sha256', '206' ),
+            'classification' => 'no_debrief_data',
+            'reviewed_film'  => array( 'normalized_imdb' => 'tt0000206' ),
+            'roles'          => $empty_roles,
+        ),
+    ),
+    'plan_hash' => hash( 'sha256', 'audit-plan' ),
+);
+
+$audit = Lunara_Debrief_Reconciliation::audit_from_census( $audit_census );
+lunara_reconciliation_assert_same( 'backfill-audit', $audit['mode'], 'Audit mode must be explicit.' );
+lunara_reconciliation_assert_same( 7, $audit['summary']['reviews_scanned'], 'All scanned Reviews must be counted.' );
+lunara_reconciliation_assert_same( 6, $audit['summary']['published_reviews_scanned'], 'Published Reviews scanned must exclude drafts.' );
+lunara_reconciliation_assert_same( 1, $audit['summary']['complete_published_reviews'], 'Exactly one published Review has 3 valid distinct pairings.' );
+lunara_reconciliation_assert_same( 5, $audit['summary']['incomplete_published_reviews'], 'Published Reviews with 0, 1, 2, duplicate, or self pairings must enter backfill.' );
+lunara_reconciliation_assert_same( array( '0' => 1, '1' => 1, '2' => 3 ), $audit['summary']['underpaired_by_count'], 'Under-paired breakdown by pairing count must be exact.' );
+lunara_reconciliation_assert_same( 0, $audit['summary']['writes_performed'], 'Backfill audit must perform zero writes.' );
+lunara_reconciliation_assert_same( array( 201, 202, 203, 204, 205 ), array_column( $audit['backfill_queue'], 'review_id' ), 'Backfill queue must sort by review_id ASC and exclude complete & draft Reviews.' );
+lunara_reconciliation_assert_same( 0, $audit['backfill_queue'][0]['paired_count'], 'Review 201 has 0 pairings.' );
+lunara_reconciliation_assert_same( 1, $audit['backfill_queue'][1]['paired_count'], 'Review 202 has 1 pairing.' );
+lunara_reconciliation_assert_same( array( 'counter_program', 'career_context' ), $audit['backfill_queue'][1]['missing_roles'], 'Review 202 is missing Counter Program and Career Context.' );
+lunara_reconciliation_assert_same( array( 'career_context' ), $audit['backfill_queue'][2]['missing_roles'], 'Review 203 is missing Career Context.' );
+lunara_reconciliation_assert_same( array( 'counter_program' ), $audit['backfill_queue'][3]['missing_roles'], 'Duplicate companion Review 204 flags Counter Program.' );
+lunara_reconciliation_assert_same( array( 'theme_echo' ), $audit['backfill_queue'][4]['missing_roles'], 'Self-pairing Review 205 flags Theme Echo.' );
+
+$audit_time_changed = $audit_census;
+$audit_time_changed['run']['generated_at_utc'] = '2026-12-16T00:00:00Z';
+$audit_second = Lunara_Debrief_Reconciliation::audit_from_census( $audit_time_changed );
+lunara_reconciliation_assert_same( $audit['audit_hash'], $audit_second['audit_hash'], 'Audit hash must be invariant to generated_at_utc.' );
+$audit_title_changed = $audit_census;
+$audit_title_changed['reviews'][1]['post_title'] = 'Edited Zero Pairings Title';
+lunara_reconciliation_assert_true( $audit['audit_hash'] !== Lunara_Debrief_Reconciliation::audit_from_census( $audit_title_changed )['audit_hash'], 'Audit hash must change when backfill queue changes.' );
+
+// F4/F5: 10-digit IMDb parsing in Debrief Migration.
+$ten_digit_legacy = Lunara_Debrief_Migration::parse_legacy_value( 'Modern Film (2025) [tt1234567890] - Strong thematic echo.' );
+lunara_reconciliation_assert_same( 'tt1234567890', $ten_digit_legacy['imdb_title_id'], 'Migration legacy parser must normalize 10-digit IMDb IDs.' );
+
+// F5: WP-CLI audit & reconcile rendering behavior (summary, json, and --apply rejection).
+class WP_CLI {
+    public static $lines  = array();
+    public static $errors = array();
+    public static function add_command() {}
+    public static function line( $msg ) { self::$lines[] = (string) $msg; }
+    public static function error( $msg ) { self::$errors[] = (string) $msg; throw new RuntimeException( (string) $msg ); }
+}
+require dirname( __DIR__ ) . '/includes/class-lunara-debrief-cli.php';
+
+$cli = new Lunara_Debrief_CLI();
+$apply_rejected = false;
+try {
+    $cli->audit( array(), array( 'apply' => true ) );
+} catch ( RuntimeException $error ) {
+    $apply_rejected = false !== strpos( $error->getMessage(), 'read-only' );
+}
+lunara_reconciliation_assert_true( $apply_rejected, 'wp lunara debrief audit must reject --apply.' );
+
+// Exercise render_audit() and render_reconciliation() directly via Reflection to verify formatted CLI output.
+$render_audit = new ReflectionMethod( 'Lunara_Debrief_CLI', 'render_audit' );
+$render_audit->setAccessible( true );
+WP_CLI::$lines = array();
+$render_audit->invoke( null, $audit, 'summary' );
+$audit_output = implode( "\n", WP_CLI::$lines );
+lunara_reconciliation_assert_true( false !== strpos( $audit_output, 'Lunara Film Debrief backfill audit' ), 'CLI audit summary must use the Lunara Film brand name.' );
+lunara_reconciliation_assert_true( false !== strpos( $audit_output, '#202 | publish | 1/3 pairings | missing: Counter Program, Career Context | One Pairing Review' ), 'CLI audit summary must format per-review backfill rows with full canonical role labels.' );
+lunara_reconciliation_assert_true( false !== strpos( $audit_output, 'No data changed.' ), 'CLI audit summary must affirm read-only execution.' );
+
+WP_CLI::$lines = array();
+$render_audit->invoke( null, $audit, 'json' );
+$decoded_audit = json_decode( implode( "\n", WP_CLI::$lines ), true );
+lunara_reconciliation_assert_same( $audit['audit_hash'], $decoded_audit['audit_hash'] ?? '', 'CLI audit --format=json must emit canonical JSON.' );
+
+$render_reconcile = new ReflectionMethod( 'Lunara_Debrief_CLI', 'render_reconciliation' );
+$render_reconcile->setAccessible( true );
+WP_CLI::$lines = array();
+$render_reconcile->invoke( null, $pack, 'summary' );
+$reconcile_output = implode( "\n", WP_CLI::$lines );
+lunara_reconciliation_assert_true( false !== strpos( $reconcile_output, 'Published Reviews needing backfill (<3 pairings): 4' ), 'CLI reconcile summary must surface published Reviews needing backfill.' );
+
+// F5 Parity: stale legacy draft meta alongside 3 valid published relational pairings must evaluate 3/3 complete,
+// synthetic current.film.public_renderable=false must fail even when issue_codes is omitted,
+// double-fault duplicate identity after an empty reason matches Lunara_Review_Readiness::evaluate(),
+// and NBSP-only editorial reasons fail.
+$parity_census = array(
+    'run'       => array( 'generated_at_utc' => '2026-12-15T21:00:00Z' ),
+    'reviews'   => array(
+        // Valid published relational movie 21 + stale legacy draft issue_codes=['relation_legacy_conflict', 'unrenderable_movie'] -> 3/3 complete.
+        array(
+            'review_id'      => 301,
+            'post_status'    => 'publish',
+            'post_title'     => 'Published Relational With Stale Legacy Draft',
+            'source_hash'    => hash( 'sha256', '301' ),
+            'classification' => 'manual_review_conflict',
+            'reviewed_film'  => array( 'normalized_imdb' => 'tt0000301' ),
+            'roles'          => array(
+                'theme_echo'      => array(
+                    'role'             => 'theme_echo',
+                    'current'          => array(
+                        'movie_id' => 21,
+                        'film'     => array( 'movie_id' => 21, 'imdb_title_id' => 'tt0000021', 'public_renderable' => true ),
+                        'reason'   => 'Theme reason.',
+                    ),
+                    'projected_film'   => array( 'movie_id' => 21, 'imdb_title_id' => 'tt0000021' ),
+                    'projected_reason' => 'Theme reason.',
+                    'issue_codes'      => array( 'relation_legacy_conflict', 'unrenderable_movie' ),
+                ),
+                'counter_program' => $projected_role( 'counter_program', 22, 'tt0000022', 'Counter reason.' ),
+                'career_context'  => $projected_role( 'career_context', 23, 'tt0000023', 'Career reason.' ),
+            ),
+        ),
+        // Synthetic census omitting projected_film & issue_codes with current.film.public_renderable=false -> 2/3 incomplete.
+        array(
+            'review_id'      => 302,
+            'post_status'    => 'publish',
+            'post_title'     => 'Synthetic Unrenderable Current Film',
+            'source_hash'    => hash( 'sha256', '302' ),
+            'classification' => 'incomplete_debrief',
+            'reviewed_film'  => array( 'normalized_imdb' => 'tt0000302' ),
+            'roles'          => array(
+                'theme_echo'      => array( 'current' => array( 'movie_id' => 21, 'reason' => 'R1', 'film' => array( 'imdb_title_id' => 'tt0000021', 'public_renderable' => true ) ) ),
+                'counter_program' => array( 'current' => array( 'movie_id' => 22, 'reason' => 'R2', 'film' => array( 'imdb_title_id' => 'tt0000022', 'public_renderable' => true ) ) ),
+                'career_context'  => array( 'current' => array( 'movie_id' => 24, 'reason' => 'R3', 'film' => array( 'imdb_title_id' => 'tt0000024', 'public_renderable' => false ) ) ),
+            ),
+        ),
+        // Double-fault: Role 1 has movie 21 with NBSP-only reason, Role 2 duplicates movie 21 with valid reason, Role 3 valid -> 1/3 (matches Readiness).
+        array(
+            'review_id'      => 303,
+            'post_status'    => 'publish',
+            'post_title'     => 'NBSP Reason And Duplicate Identity',
+            'source_hash'    => hash( 'sha256', '303' ),
+            'classification' => 'duplicate_companion',
+            'reviewed_film'  => array( 'normalized_imdb' => 'tt0000303' ),
+            'roles'          => array(
+                'theme_echo'      => $projected_role( 'theme_echo', 21, 'tt0000021', "\u{00A0}\u{00A0}\u{200B}" ),
+                'counter_program' => $projected_role( 'counter_program', 21, 'tt0000021', 'Duplicate film with reason.' ),
+                'career_context'  => $projected_role( 'career_context', 23, 'tt0000023', 'Valid career reason.' ),
+            ),
+        ),
+    ),
+    'plan_hash' => hash( 'sha256', 'parity-plan' ),
+);
+$parity_audit = Lunara_Debrief_Reconciliation::audit_from_census( $parity_census );
+lunara_reconciliation_assert_same( 1, $parity_audit['summary']['complete_published_reviews'], 'Published Review 301 with 3 valid published relational pairings and stale legacy draft meta must count as complete.' );
+lunara_reconciliation_assert_same( array( 302, 303 ), array_column( $parity_audit['backfill_queue'], 'review_id' ), 'Only Reviews 302 and 303 belong in the backfill queue.' );
+lunara_reconciliation_assert_same( array( 'career_context' ), $parity_audit['backfill_queue'][0]['missing_roles'], 'Synthetic current.film.public_renderable=false must flag Career Context even without issue_codes.' );
+lunara_reconciliation_assert_same( 1, $parity_audit['backfill_queue'][1]['paired_count'], 'Double-fault NBSP reason + duplicate film must count strictly 1 valid pairing (matching Readiness).' );
+lunara_reconciliation_assert_same( array( 'theme_echo', 'counter_program' ), $parity_audit['backfill_queue'][1]['missing_roles'], 'Both Theme Echo (NBSP reason) and Counter Program (duplicate movie 21) must be flagged.' );
+
 echo "Debrief reconciliation regression checks passed.\n";
