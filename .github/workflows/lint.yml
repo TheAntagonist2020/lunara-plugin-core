@@ -85,6 +85,7 @@ jobs:
           node tests/debrief-studio-browser.js
           node tests/review-readiness-browser.js
           node tests/meta-fields-browser.js
+          node tests/image-framing-browser.js
 
       - name: Debrief data contracts
         run: php tests/debrief-contract-regression.php
@@ -133,6 +134,7 @@ jobs:
           php tests/review-cpt-workspace-regression.php
           php tests/review-library-identity-regression.php
           php tests/review-image-studio-regression.php
+          php tests/image-framing-regression.php
           php tests/review-artwork-queue-regression.php
           php tests/review-artwork-hydration-regression.php
           php tests/review-artwork-backfill-regression.php
