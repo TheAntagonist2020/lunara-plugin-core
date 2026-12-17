@@ -448,8 +448,21 @@ final class Lunara_Review_Image_Studio {
 					$resolved    = self::resolve_slot( $post->ID, $slot );
 					$custom_id   = absint( get_post_meta( $post->ID, self::ID_PREFIX . $slot . '_id', true ) );
 					$auto_source = self::resolve_auto_source( $post->ID, $slot );
+					$res_meta    = ! empty( $resolved['attachment_id'] ) && function_exists( 'wp_get_attachment_metadata' ) ? wp_get_attachment_metadata( (int) $resolved['attachment_id'] ) : array();
+					$auto_meta   = ! empty( $auto_source['attachment_id'] ) && function_exists( 'wp_get_attachment_metadata' ) ? wp_get_attachment_metadata( (int) $auto_source['attachment_id'] ) : array();
 					?>
-					<section class="lunara-image-studio-card" data-slot="<?php echo esc_attr( $slot ); ?>">
+					<section
+						class="lunara-image-studio-card"
+						data-slot="<?php echo esc_attr( $slot ); ?>"
+						data-resolved-url="<?php echo esc_url( $resolved['url'] ?? '' ); ?>"
+						data-resolved-attachment-id="<?php echo esc_attr( (string) ( $resolved['attachment_id'] ?? 0 ) ); ?>"
+						data-resolved-width="<?php echo esc_attr( (string) ( is_array( $res_meta ) && ! empty( $res_meta['width'] ) ? (int) $res_meta['width'] : 0 ) ); ?>"
+						data-resolved-height="<?php echo esc_attr( (string) ( is_array( $res_meta ) && ! empty( $res_meta['height'] ) ? (int) $res_meta['height'] : 0 ) ); ?>"
+						data-auto-url="<?php echo esc_url( $auto_source['url'] ?? '' ); ?>"
+						data-auto-attachment-id="<?php echo esc_attr( (string) ( $auto_source['attachment_id'] ?? 0 ) ); ?>"
+						data-auto-width="<?php echo esc_attr( (string) ( is_array( $auto_meta ) && ! empty( $auto_meta['width'] ) ? (int) $auto_meta['width'] : 0 ) ); ?>"
+						data-auto-height="<?php echo esc_attr( (string) ( is_array( $auto_meta ) && ! empty( $auto_meta['height'] ) ? (int) $auto_meta['height'] : 0 ) ); ?>"
+					>
 						<header>
 							<h4><?php echo esc_html( $config['label'] ); ?></h4>
 							<p><?php echo esc_html( $config['description'] ); ?></p>
@@ -600,6 +613,65 @@ final class Lunara_Review_Image_Studio {
 				'retryFailed' => __( 'Artwork lookup did not complete. Reopen the Review to check its status before retrying.', 'lunara-core' ),
 			)
 		);
+	}
+
+	/**
+	 * Localize an automatic or remote Review image slot into the Media Library.
+	 *
+	 * @param int    $review_id Review post ID.
+	 * @param string $slot      Slot slug.
+	 * @return int|WP_Error Attachment ID on success, or WP_Error on failure.
+	 */
+	public static function localize_slot( $review_id, $slot ) {
+		$review_id = absint( $review_id );
+		$slot      = sanitize_key( (string) $slot );
+		$slots     = self::slots();
+		if ( ! $review_id || ! isset( $slots[ $slot ] ) ) {
+			return new WP_Error( 'lunara_invalid_slot', __( 'Invalid Lunara Film Review image slot.', 'lunara-core' ) );
+		}
+
+		$resolved = self::resolve_slot( $review_id, $slot );
+		if ( ! empty( $resolved['attachment_id'] ) ) {
+			return absint( $resolved['attachment_id'] );
+		}
+		if ( 'off' === $resolved['mode'] || empty( $resolved['url'] ) ) {
+			return new WP_Error( 'lunara_missing_slot_source', __( 'No artwork URL is available for this Review image slot.', 'lunara-core' ) );
+		}
+
+		$title         = function_exists( 'get_the_title' ) ? (string) get_the_title( $review_id ) : '';
+		$attachment_id = self::sideload_image( $resolved['url'], $review_id, trim( $title . ' ' . $slots[ $slot ]['label'] ) );
+		if ( is_wp_error( $attachment_id ) ) {
+			return $attachment_id;
+		}
+
+		$attachment_id = absint( $attachment_id );
+		$movie_id      = self::resolve_movie_id( $review_id );
+		if ( 'auto' === $resolved['mode'] ) {
+			if ( $movie_id && 'card' === $slot ) {
+				set_post_thumbnail( $movie_id, $attachment_id );
+				set_post_thumbnail( $review_id, $attachment_id );
+			} elseif ( $movie_id && 'hero_banner' === $slot ) {
+				self::update_dossier_backdrop( $movie_id, $attachment_id );
+			} else {
+				update_post_meta( $review_id, self::ID_PREFIX . $slot . '_id', $attachment_id );
+				if ( 'card' === $slot ) {
+					set_post_thumbnail( $review_id, $attachment_id );
+				}
+			}
+		} else {
+			update_post_meta( $review_id, self::ID_PREFIX . $slot . '_id', $attachment_id );
+			update_post_meta( $review_id, self::MODE_PREFIX . $slot, 'custom' );
+			if ( 'card' === $slot ) {
+				set_post_thumbnail( $review_id, $attachment_id );
+			}
+		}
+
+		$url = wp_get_attachment_image_url( $attachment_id, 'full' );
+		if ( $url ) {
+			self::write_legacy_url( $review_id, $slots[ $slot ]['legacy_key'], $url );
+		}
+
+		return $attachment_id;
 	}
 
 	/**

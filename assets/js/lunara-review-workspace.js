@@ -14,7 +14,7 @@
 		intake: [ '#lunara_review_draft_import' ],
 		details: [ '#lunara_debrief_meta', '#lunara_review_details_meta' ],
 		debrief: [ '#lunara_debrief_studio' ],
-		images: [ '#lunara-review-image-studio' ]
+		images: [ '#lunara-review-image-studio', '#lunara-image-framing-studio' ]
 	};
 	var panels = {};
 	var availableTabs = [];
@@ -106,6 +106,11 @@
 				activeTab.focus();
 			}
 		}
+		document.dispatchEvent(
+			new window.CustomEvent( 'lunara:workspace-tab-activated', {
+				detail: { tab: slug, panel: panels[ slug ] }
+			} )
+		);
 	}
 
 	availableTabs.forEach( function ( tab, index ) {

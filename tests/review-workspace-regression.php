@@ -31,7 +31,7 @@ lunara_review_workspace_assert( false === strpos( $workspace, 'save_post_review'
 
 // The Debrief section is checked in the browser, against the real Studio box
 // (tests/debrief-studio-browser.js).
-foreach ( array( '#lunara_review_draft_import', '#lunara_debrief_meta', '#lunara_review_details_meta', '#lunara-review-image-studio' ) as $selector ) {
+foreach ( array( '#lunara_review_draft_import', '#lunara_debrief_meta', '#lunara_review_details_meta', '#lunara-review-image-studio', '#lunara-image-framing-studio' ) as $selector ) {
 	lunara_review_workspace_assert( false !== strpos( $script, $selector ), "Workspace must recognize {$selector}." );
 }
 
@@ -41,6 +41,7 @@ lunara_review_workspace_assert( false !== strpos( $script, "addEventListener( 'i
 lunara_review_workspace_assert( false !== strpos( $script, 'MutationObserver' ), 'Workspace must reveal a field that is marked invalid after the page loads.' );
 lunara_review_workspace_assert( false !== strpos( $script, "event.key === 'ArrowRight'" ), 'Workspace tabs must support keyboard navigation.' );
 lunara_review_workspace_assert( false !== strpos( $script, 'sessionStorage' ), 'Workspace should remember the active section across a save reload.' );
+lunara_review_workspace_assert( false !== strpos( $script, 'lunara:workspace-tab-activated' ), 'Workspace must emit tab activation events for deferred studios.' );
 
 lunara_review_workspace_assert( false !== strpos( $styles, '.lunara-review-workspace__tabs' ), 'Workspace must ship its branded tab layout.' );
 lunara_review_workspace_assert( false !== strpos( $styles, '@media screen and ( max-width: 782px )' ), 'Workspace must remain usable on narrow editor screens.' );

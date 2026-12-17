@@ -10,10 +10,46 @@
 	border: 1px solid var(--lf-line);
 }
 
+.lunara-framing-studio [hidden] {
+	display: none !important;
+}
+
 .lunara-framing-studio__intro {
 	margin: 0 0 14px;
 	color: #c2d0dc;
 	font-size: 13px;
+	line-height: 1.5;
+}
+
+.lunara-framing-studio__slots {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin: 0 0 14px;
+}
+
+.lunara-framing-studio__slot-tab {
+	min-height: 44px;
+	padding: 8px 14px;
+	border: 1px solid var(--lf-line);
+	background: var(--lf-panel);
+	color: #dce6ef;
+	font-size: 13px;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.lunara-framing-studio__slot-tab:hover,
+.lunara-framing-studio__slot-tab:focus-visible {
+	border-color: var(--lf-gold-light);
+	color: #ffffff;
+}
+
+.lunara-framing-studio__slot-tab.is-active {
+	border-color: var(--lf-gold-light);
+	background: #1b3449;
+	color: var(--lf-gold-light);
+	box-shadow: inset 0 -2px 0 var(--lf-gold);
 }
 
 .lunara-framing-studio__workspace {
@@ -28,27 +64,89 @@
 	background: #040a11;
 	border: 1px solid var(--lf-line);
 	overflow: hidden;
-	cursor: crosshair;
-	user-select: none;
-	touch-action: none;
 	min-height: 220px;
+	padding: 8px;
 	display: grid;
 	place-items: center;
 }
 
+.lunara-framing-studio__canvas {
+	position: relative;
+	display: inline-block;
+	max-width: 100%;
+	line-height: 0;
+	cursor: crosshair;
+	user-select: none;
+	touch-action: none;
+}
+
 .lunara-framing-studio__source {
 	display: block;
-	width: 100%;
+	width: auto;
+	max-width: 100%;
 	max-height: 360px;
-	object-fit: contain;
+	height: auto;
 	pointer-events: none;
 }
+
+.lunara-framing-studio__crop-box {
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 100%;
+	height: 100%;
+	border: 2px solid var(--lf-gold-light);
+	box-shadow: 0 0 0 9999px rgba(4, 10, 17, 0.56);
+	box-sizing: border-box;
+	cursor: move;
+	touch-action: none;
+}
+
+.lunara-framing-studio__thirds {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+	background:
+		linear-gradient(to right, transparent 33.1%, rgba(224, 196, 129, 0.28) 33.3%, transparent 33.5%, transparent 66.4%, rgba(224, 196, 129, 0.28) 66.6%, transparent 66.8%),
+		linear-gradient(to bottom, transparent 33.1%, rgba(224, 196, 129, 0.28) 33.3%, transparent 33.5%, transparent 66.4%, rgba(224, 196, 129, 0.28) 66.6%, transparent 66.8%);
+}
+
+.lunara-framing-studio__handle {
+	position: absolute;
+	width: 44px;
+	height: 44px;
+	padding: 0;
+	margin: 0;
+	border: 0;
+	background: transparent;
+	transform: translate(-50%, -50%);
+	z-index: 3;
+}
+
+.lunara-framing-studio__handle::after {
+	content: "";
+	position: absolute;
+	left: 50%;
+	top: 50%;
+	width: 12px;
+	height: 12px;
+	margin: -6px 0 0 -6px;
+	background: var(--lf-gold-light);
+	border: 2px solid #040a11;
+	box-sizing: border-box;
+}
+
+.lunara-framing-studio__handle.is-nw { left: 0; top: 0; cursor: nwse-resize; }
+.lunara-framing-studio__handle.is-ne { left: 100%; top: 0; cursor: nesw-resize; }
+.lunara-framing-studio__handle.is-sw { left: 0; top: 100%; cursor: nesw-resize; }
+.lunara-framing-studio__handle.is-se { left: 100%; top: 100%; cursor: nwse-resize; }
 
 .lunara-framing-studio__empty {
 	padding: 28px 18px;
 	text-align: center;
-	color: #9cb0c1;
+	color: #b7c8d7;
 	font-size: 13px;
+	line-height: 1.5;
 }
 
 .lunara-framing-studio__crosshair {
@@ -60,6 +158,7 @@
 	border-radius: 50%;
 	box-shadow: 0 0 0 2px rgba(5, 11, 18, 0.85);
 	pointer-events: none;
+	z-index: 4;
 }
 
 .lunara-framing-studio__crosshair::after {
@@ -87,16 +186,75 @@
 .lunara-framing-studio__field {
 	display: grid;
 	gap: 4px;
-	font-size: 12px;
+	font-size: 13px;
 	color: #d6e1ea;
 }
 
+.lunara-framing-studio__field input[type="number"],
+.lunara-framing-studio__field select {
+	min-height: 44px;
+	font-size: 13px;
+}
+
 .lunara-framing-studio__field input[type="number"] {
-	width: 72px;
+	width: 86px;
 }
 
 .lunara-framing-studio__field--zoom {
-	min-width: 150px;
+	min-width: 160px;
+}
+
+.lunara-framing-studio__field--zoom input[type="range"] {
+	min-height: 44px;
+}
+
+.lunara-framing-studio__reset,
+.lunara-framing-studio__aspect-btn,
+.lunara-framing-studio__apply {
+	min-height: 44px !important;
+	font-size: 13px !important;
+}
+
+.lunara-framing-studio__crop-bar {
+	margin-top: 14px;
+	padding-top: 12px;
+	border-top: 1px solid rgba(255, 255, 255, 0.12);
+	display: grid;
+	gap: 10px;
+}
+
+.lunara-framing-studio__aspect-group {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.lunara-framing-studio__aspect-btn.is-active {
+	border-color: var(--lf-gold) !important;
+	background: #1b3449 !important;
+	color: var(--lf-gold-light) !important;
+}
+
+.lunara-framing-studio__resize-fields {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px;
+	align-items: flex-end;
+}
+
+.lunara-framing-studio__dims {
+	color: var(--lf-gold-light);
+	font-size: 13px;
+	font-weight: 600;
+	align-self: center;
+}
+
+.lunara-framing-studio__status {
+	margin: 0;
+	min-height: 20px;
+	color: #dce6ef;
+	font-size: 13px;
+	line-height: 1.4;
 }
 
 .lunara-framing-studio__previews {
@@ -131,18 +289,92 @@
 }
 
 .lunara-framing-preview__placeholder {
-	color: #7d93a8;
-	font-size: 11px;
+	color: #9bb0c4;
+	font-size: 13px;
 	text-transform: uppercase;
-	letter-spacing: 0.12em;
+	letter-spacing: 0.1em;
 }
 
 .lunara-framing-preview figcaption {
-	margin-top: 5px;
+	margin-top: 6px;
 	color: var(--lf-gold);
-	font-size: 11px;
-	letter-spacing: 0.08em;
-	text-transform: uppercase;
+	font-size: 13px;
+	letter-spacing: 0.04em;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+}
+
+.lunara-framing-preview__badge {
+	padding: 2px 6px;
+	background: var(--lf-panel);
+	border: 1px solid var(--lf-line);
+	color: var(--lf-gold-light);
+	font-size: 13px;
+}
+
+/* Media Library attachment details & modal framing controls. */
+.lunara-attachment-framing {
+	display: grid;
+	gap: 10px;
+	max-width: 420px;
+}
+
+.lunara-attachment-framing__stage {
+	position: relative;
+	display: inline-block;
+	max-width: 100%;
+	background: #040a11;
+	border: 1px solid rgba(201, 169, 97, 0.4);
+	line-height: 0;
+	cursor: crosshair;
+}
+
+.lunara-attachment-framing__stage img {
+	display: block;
+	max-width: 100%;
+	max-height: 220px;
+	width: auto;
+	height: auto;
+	pointer-events: none;
+}
+
+.lunara-attachment-framing__inputs {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 8px;
+}
+
+.lunara-attachment-framing__inputs label {
+	display: grid;
+	gap: 4px;
+	font-size: 13px;
+}
+
+.lunara-attachment-framing__inputs input,
+.lunara-attachment-framing__inputs select,
+.lunara-attachment-framing__crop-row select,
+.lunara-attachment-framing__btn {
+	min-height: 44px;
+	font-size: 13px;
+}
+
+.lunara-attachment-framing__crop-row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	align-items: center;
+}
+
+.lunara-attachment-framing__status,
+.lunara-attachment-framing__crops {
+	margin: 0;
+	font-size: 13px;
+}
+
+.lunara-attachment-framing__crops {
+	padding-left: 18px;
 }
 
 @media (max-width: 960px) {
