@@ -217,6 +217,9 @@
     function setImage(field, id, url) {
         var input = field.querySelector('[data-lunara-image-id]');
         var preview = field.querySelector('[data-lunara-image-preview]');
+        var wrapper = field.closest('[data-name]');
+        var fieldName = wrapper ? text(wrapper.getAttribute('data-name')) : '';
+        var mediaMeta = field._lunaraMediaMeta || null;
         var image;
 
         if (input) {
@@ -232,6 +235,20 @@
                 preview.appendChild(image);
             }
         }
+        if (fieldName === 'backdrop_image' && typeof window.CustomEvent === 'function') {
+            document.dispatchEvent(new window.CustomEvent('lunara:image-source-changed', {
+                detail: {
+                    origin: 'entity_admin',
+                    slot: 'hero_banner',
+                    mode: id ? 'custom' : 'auto',
+                    attachmentId: Number(id || 0),
+                    url: id ? text((mediaMeta && mediaMeta.url) || url) : '',
+                    width: id && mediaMeta ? Number(mediaMeta.width || 0) : 0,
+                    height: id && mediaMeta ? Number(mediaMeta.height || 0) : 0
+                }
+            }));
+        }
+        field._lunaraMediaMeta = null;
     }
 
     function chooseImage(field) {
@@ -261,6 +278,11 @@
                 return;
             }
             sizes = data.sizes || {};
+            field._lunaraMediaMeta = {
+                url: text(data.url),
+                width: Number(data.width || 0),
+                height: Number(data.height || 0)
+            };
             setImage(field, Number(data.id), text((sizes.medium && sizes.medium.url) || data.url));
         });
         frame.open();

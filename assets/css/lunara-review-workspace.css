@@ -69,11 +69,14 @@
 
 .lunara-review-workspace__copy-link {
 	flex: 0 0 auto;
-	padding: 9px 13px;
+	display: inline-flex;
+	align-items: center;
+	min-height: 44px;
+	padding: 8px 14px;
 	border: 1px solid rgba( 213, 173, 82, 0.5 );
 	border-radius: 999px;
 	color: var( --lunara-studio-gold-soft );
-	font-size: 12px;
+	font-size: 13px;
 	font-weight: 700;
 	text-decoration: none;
 }
@@ -243,18 +246,19 @@
 	display: block;
 	margin-top: 2px;
 	color: var( --lunara-studio-muted );
-	font-size: 12px;
+	font-size: 13px;
 	line-height: 1.35;
 }
 
 .lunara-review-readiness__jump {
 	flex: 0 0 auto;
-	padding: 4px 8px;
+	min-height: 44px;
+	padding: 8px 12px;
 	border: 1px solid #cbd5de;
 	border-radius: 4px;
 	background: #f6f7f7;
 	color: #142433;
-	font-size: 11px;
+	font-size: 13px;
 	font-weight: 600;
 	cursor: pointer;
 }
@@ -297,7 +301,7 @@
 
 .lunara-review-workspace__tab span {
 	color: var( --lunara-studio-muted );
-	font-size: 11px;
+	font-size: 13px;
 	line-height: 1.35;
 }
 
@@ -401,7 +405,7 @@
 	}
 
 	.lunara-review-workspace__tab {
-		min-height: 0;
+		min-height: 44px;
 	}
 
 	.lunara-review-workspace__stage {

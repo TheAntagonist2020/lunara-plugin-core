@@ -351,8 +351,15 @@ final class Lunara_Entity_Admin {
         if ( '' !== $copy ) {
             Lunara_Form_Copy::input( $copy, $attachment_id ? (string) $attachment_id : '' );
         }
-        $preview       = $attachment_id && function_exists( 'wp_get_attachment_image' )
-            ? (string) wp_get_attachment_image( $attachment_id, 'medium', false, array( 'alt' => '' ) )
+        $img_attrs = array( 'alt' => '' );
+        if ( $attachment_id && class_exists( 'Lunara_Image_Framing' ) && method_exists( 'Lunara_Image_Framing', 'img_style_attr' ) ) {
+            $style = Lunara_Image_Framing::img_style_attr( $attachment_id );
+            if ( '' !== $style ) {
+                $img_attrs['style'] = $style;
+            }
+        }
+        $preview = $attachment_id && function_exists( 'wp_get_attachment_image' )
+            ? (string) wp_get_attachment_image( $attachment_id, 'medium', false, $img_attrs )
             : '';
 
         echo '<div class="lunara-meta-image" data-lunara-image>';
@@ -362,6 +369,9 @@ final class Lunara_Entity_Admin {
         echo '<button type="button" class="button" hidden data-lunara-image-choose aria-label="' . esc_attr( sprintf( __( 'Choose image: %s', 'lunara-core' ), $label ) ) . '">' . esc_html__( 'Choose image', 'lunara-core' ) . '</button> ';
         /* translators: %s: field label. */
         echo '<button type="button" class="button-link lunara-meta-remove" hidden data-lunara-image-clear aria-label="' . esc_attr( sprintf( __( 'Remove image: %s', 'lunara-core' ), $label ) ) . '">' . esc_html__( 'Remove image', 'lunara-core' ) . '</button>';
+        if ( 'lunara-entity-backdrop_image' === $id ) {
+            echo ' <a class="button lunara-meta-image-frame-link" href="#lunara-image-framing-studio">' . esc_html__( 'Frame & Crop in Lunara Film Studio', 'lunara-core' ) . '</a>';
+        }
         echo '</div>';
     }
 

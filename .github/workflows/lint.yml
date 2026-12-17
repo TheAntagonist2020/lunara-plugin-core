@@ -40,7 +40,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
-          extensions: dom, zip
+          extensions: dom, zip, gd
 
       - uses: actions/setup-node@v5
         with:
@@ -157,6 +157,7 @@ jobs:
           LUNARA_FIELD_PLUGIN=absent php tests/review-form-harvest-regression.php
           LUNARA_FIELD_PLUGIN=absent php tests/graph-growth-identity-regression.php
           LUNARA_FIELD_PLUGIN=absent php tests/review-image-studio-regression.php
+          LUNARA_FIELD_PLUGIN=absent php tests/image-framing-regression.php
           LUNARA_FIELD_PLUGIN=absent php tests/review-library-identity-regression.php
           LUNARA_FIELD_PLUGIN=absent php tests/review-readiness-regression.php
 

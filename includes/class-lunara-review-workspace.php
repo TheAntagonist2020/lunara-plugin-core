@@ -85,7 +85,7 @@ final class Lunara_Review_Workspace {
 			),
 			'images'   => array(
 				'label'       => __( 'Images', 'lunara-core' ),
-				'description' => __( 'Control every Review image position from one place.', 'lunara-core' ),
+				'description' => __( 'Choose slot artwork, set focal points, and apply non-upscaling crops.', 'lunara-core' ),
 			),
 		);
 		?>
