@@ -59,14 +59,12 @@ final class Lunara_Guardian {
 	}
 
 	/**
-	 * The takeover signatures Guardian reverses while a Lunara theme is
+	 * The takeover signatures Guardian reverses while a Lunara Film theme is
 	 * blessed: WordPress core defaults ("twenty…") — the classic missing-
-	 * theme fallback — and the Blocksy parent stylesheet itself. Lunara is a
-	 * Blocksy child theme, so Blocksy remains its required template; a
-	 * stylesheet value of "blocksy" means the parent was activated directly
-	 * and replaced the child presentation. A truly deliberate parent-theme
-	 * activation goes through the lunara_guardian_enabled filter or
-	 * LUNARA_GUARDIAN_DISABLE first.
+	 * theme fallback — and accidental Blocksy activation from the pre-4.0
+	 * child-theme era. Lunara Film 4.x is standalone, so neither should ever
+	 * replace it unexpectedly. A truly deliberate theme switch goes through
+	 * the lunara_guardian_enabled filter or LUNARA_GUARDIAN_DISABLE first.
 	 */
 	private static function is_unblessed_takeover( $stylesheet ) {
 		$stylesheet = (string) $stylesheet;

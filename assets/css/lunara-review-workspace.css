@@ -53,7 +53,7 @@
 .lunara-review-workspace__masthead h2 {
 	margin: 0;
 	color: #fff;
-	font-family: var( --lunara-font-display, "Canela Deck", "Canela", "GT Sectra", Georgia, serif );
+	font-family: var( --lunara-font-display, "Tiempos Headline", "Tiempos Text", Georgia, serif );
 	font-size: 31px;
 	font-weight: 500;
 	line-height: 1.08;
