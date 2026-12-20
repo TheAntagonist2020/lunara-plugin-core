@@ -81,12 +81,11 @@ and logs do not restore manual merging.
 - Production gets read-only probes only. No staging sites, staging writes or
   production settings changes.
 
-## Frozen
+## Feature freeze — lifted 2026-12-20
 
-Feature set frozen since 2026-10-10; defect fixes ship any time. A new
-feature needs three lines in theme `docs/PARKING.md` (what a visitor gains,
-cost to build, cost to keep) and Dalton's yes; features batch into at most
-one release a quarter. The plan is Dalton's doc "What Done Looks Like".
+Dalton lifted the 2026-10-10 feature freeze and retired `docs/PARKING.md` on
+2026-12-20. New features ship through the normal PR, CI, merge, and manual
+deploy loop once confirmed by Dalton.
 
 ## Status (keep these lines true)
 
