@@ -160,7 +160,7 @@ $hero = Lunara_Review_Image_Studio::resolve_slot( 10, 'hero_banner' );
 lunara_image_studio_assert_same( 202, $hero['attachment_id'], 'Automatic hero artwork must inherit the Film Dossier backdrop.' );
 lunara_image_studio_assert_same( 'dossier_backdrop', $hero['source'], 'The source must identify the Film Dossier backdrop.' );
 
-// 0.13.0: a scene that somebody chose by eye for the film (Oscars Ledger 2.18.0).
+// 0.13.0: a scene that somebody chose by eye for the film (Oscars Ledger 2.21.0).
 final class AAT_Film_Stills {
 	public static $chosen = array();
 	public static function chosen( $film ) { return self::$chosen[ $film ] ?? array(); }
