@@ -46,6 +46,8 @@ const buildPage = ({ body = 'Short initial draft.', score = '', imdb = '', scree
     async function openFixture(opts = {}) {
         const page = await browser.newPage();
         page.setDefaultTimeout(4000);
+        // The page comes from this file, so its load tests nothing. On a busy machine it can take Chrome more than 4 seconds.
+        page.setDefaultNavigationTimeout(30000);
         const errors = [];
         page.on('pageerror', err => errors.push(err.message));
         await page.route('http://lunara-readiness.test/**', route => route.fulfill({ contentType: 'text/html', body: buildPage(opts) }));
