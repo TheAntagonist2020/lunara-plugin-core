@@ -74,7 +74,7 @@ final class Lunara_Review_Image_Studio {
 			),
 			'hero_banner' => array(
 				'label'       => __( 'Hero Banner', 'lunara-core' ),
-				'description' => __( 'Wide, textless artwork beneath the Review title. Auto uses the Film Dossier backdrop.', 'lunara-core' ),
+				'description' => __( 'Wide, textless artwork beneath the Review title. Auto uses the scene that was chosen for the film, then the Film Dossier backdrop.', 'lunara-core' ),
 				'legacy_key'  => '_lunara_review_hero_banner',
 				'auto_role'   => 'backdrop',
 				'default'     => 'auto',
@@ -265,6 +265,13 @@ final class Lunara_Review_Image_Studio {
 			}
 		}
 
+		if ( 'backdrop' === $role ) {
+			$source = self::chosen_scene( $review_id, $movie_id );
+			if ( $source ) {
+				return $source;
+			}
+		}
+
 		if ( $movie_id && 'poster' === $role ) {
 			$attachment_id = get_post_thumbnail_id( $movie_id );
 			if ( $attachment_id ) {
@@ -318,6 +325,25 @@ final class Lunara_Review_Image_Studio {
 		}
 
 		return self::empty_source( 'auto', $movie_id );
+	}
+
+	/**
+	 * 0.13.0: the scene that somebody chose by eye for the film (data/film-stills.php of the Oscars
+	 * Ledger). It comes before the backdrop that an import brought, which is often the art of the
+	 * poster. An import leaves the author of its uploads empty, so a backdrop that a person uploaded
+	 * for the film stays.
+	 *
+	 * @param int $review_id Review ID.
+	 * @param int $movie_id Linked Movie ID.
+	 * @return array<string,mixed> As url_source(), with the size of the original. Empty without a scene.
+	 */
+	private static function chosen_scene( $review_id, $movie_id ) {
+		$dossier = $movie_id ? absint( get_post_meta( $movie_id, 'backdrop_image', true ) ) : 0;
+		if ( ! is_callable( array( 'AAT_Film_Stills', 'chosen' ) ) || ( $dossier && get_post_field( 'post_author', $dossier ) ) ) {
+			return array();
+		}
+		$scene = AAT_Film_Stills::chosen( self::normalize_imdb_id( Lunara_Review_Metadata::read( $review_id, '_lunara_imdb_title_id' ) ) );
+		return $scene ? self::url_source( $scene['url'], 'chosen_scene', 'auto', $movie_id ) + array( 'width' => $scene['width'], 'height' => $scene['height'] ) : array();
 	}
 
 	/** Read a usable web image URL without letting malformed meta block fallback. */

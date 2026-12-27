@@ -49,6 +49,10 @@ function get_post_meta( $post_id, $key ) {
 	return $GLOBALS['lunara_image_studio_test']['meta'][ $post_id ][ $key ] ?? '';
 }
 
+function get_post_field( $field, $post_id ) {
+	return 'post_author' === $field ? (string) ( $GLOBALS['lunara_image_studio_test']['authors'][ $post_id ] ?? 0 ) : '';
+}
+
 function get_post_type( $post_id ) {
 	return $GLOBALS['lunara_image_studio_test']['post_types'][ $post_id ] ?? '';
 }
@@ -155,6 +159,24 @@ lunara_image_studio_assert_same( 'dossier_poster', $card['source'], 'The source 
 $hero = Lunara_Review_Image_Studio::resolve_slot( 10, 'hero_banner' );
 lunara_image_studio_assert_same( 202, $hero['attachment_id'], 'Automatic hero artwork must inherit the Film Dossier backdrop.' );
 lunara_image_studio_assert_same( 'dossier_backdrop', $hero['source'], 'The source must identify the Film Dossier backdrop.' );
+
+// 0.13.0: a scene that somebody chose by eye for the film (Oscars Ledger 2.18.0).
+final class AAT_Film_Stills {
+	public static $chosen = array();
+	public static function chosen( $film ) { return self::$chosen[ $film ] ?? array(); }
+}
+AAT_Film_Stills::$chosen['tt1234567'] = array( 'film' => 'tt1234567', 'attachment' => 0, 'url' => 'https://image.tmdb.org/t/p/original/scene.jpg', 'width' => 3840, 'height' => 2160 );
+$scene = Lunara_Review_Image_Studio::resolve_slot( 10, 'hero_banner' );
+lunara_image_studio_assert_same( array( 'auto', 0, 'https://image.tmdb.org/t/p/original/scene.jpg', 'chosen_scene', 3840, 2160 ), array( $scene['mode'], $scene['attachment_id'], $scene['url'], $scene['source'], $scene['width'], $scene['height'] ), 'The chosen scene must come before a backdrop that an import brought.' );
+lunara_image_studio_assert_same( 201, Lunara_Review_Image_Studio::resolve_slot( 10, 'card' )['attachment_id'], 'A scene is no poster.' );
+$GLOBALS['lunara_image_studio_test']['authors'][202] = 7;
+lunara_image_studio_assert_same( 202, Lunara_Review_Image_Studio::resolve_slot( 10, 'hero_banner' )['attachment_id'], 'A backdrop that a person uploaded for the film must stay.' );
+unset( $GLOBALS['lunara_image_studio_test']['authors'] );
+$GLOBALS['lunara_image_studio_test']['meta'][11]['_lunara_imdb_title_id'] = 'tt1234567';
+lunara_image_studio_assert_same( 'https://example.test/legacy-hero.jpg', Lunara_Review_Image_Studio::resolve_slot( 11, 'hero_banner' )['url'], 'A picture that somebody chose for this Review must stay.' );
+unset( $GLOBALS['lunara_image_studio_test']['meta'][11]['_lunara_imdb_title_id'] );
+AAT_Film_Stills::$chosen = array();
+lunara_image_studio_assert_same( 202, Lunara_Review_Image_Studio::resolve_slot( 10, 'hero_banner' )['attachment_id'], 'Without a chosen scene the backdrop of the Film Dossier must return.' );
 
 $context = Lunara_Review_Image_Studio::resolve_slot( 10, 'context_shot' );
 lunara_image_studio_assert_same( 'off', $context['mode'], 'Body stills must default off so Reviews never duplicate the same automatic backdrop.' );

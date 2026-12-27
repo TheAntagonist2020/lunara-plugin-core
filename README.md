@@ -48,7 +48,9 @@ in the database. Nothing is migrated and nothing is renamed.
 - **Review Intake** applies a draft and harvests an inline Debrief on save
   with plain post meta.
 - **Image Studio** stores a Film Dossier backdrop with
-  `Lunara_Entity_Meta::set()`.
+  `Lunara_Entity_Meta::set()`. In mode Auto the top of a Review shows the scene
+  that was chosen by eye for its film (Oscars Ledger 2.18.0). A backdrop that a
+  person uploaded for the film comes before it.
 
 ### Save rules for the native boxes
 
