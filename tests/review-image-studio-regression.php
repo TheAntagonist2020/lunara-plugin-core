@@ -49,6 +49,10 @@ function get_post_meta( $post_id, $key ) {
 	return $GLOBALS['lunara_image_studio_test']['meta'][ $post_id ][ $key ] ?? '';
 }
 
+function wp_parse_url( $url, $component = -1 ) {
+	return parse_url( $url, $component );
+}
+
 function get_post_field( $field, $post_id ) {
 	return 'post_author' === $field ? (string) ( $GLOBALS['lunara_image_studio_test']['authors'][ $post_id ] ?? 0 ) : '';
 }
@@ -171,6 +175,9 @@ lunara_image_studio_assert_same( array( 'auto', 0, 'https://image.tmdb.org/t/p/o
 lunara_image_studio_assert_same( 201, Lunara_Review_Image_Studio::resolve_slot( 10, 'card' )['attachment_id'], 'A scene is no poster.' );
 $GLOBALS['lunara_image_studio_test']['authors'][202] = 7;
 lunara_image_studio_assert_same( 202, Lunara_Review_Image_Studio::resolve_slot( 10, 'hero_banner' )['attachment_id'], 'A backdrop that a person uploaded for the film must stay.' );
+$GLOBALS['lunara_image_studio_test']['meta'][202]['_lunara_original_source_url'] = 'https://image.tmdb.org/t/p/original/poster-art.jpg';
+lunara_image_studio_assert_same( 'chosen_scene', Lunara_Review_Image_Studio::resolve_slot( 10, 'hero_banner' )['source'], 'An import that a person started is no choice of a person.' );
+unset( $GLOBALS['lunara_image_studio_test']['meta'][202]['_lunara_original_source_url'] );
 unset( $GLOBALS['lunara_image_studio_test']['authors'] );
 $GLOBALS['lunara_image_studio_test']['meta'][11]['_lunara_imdb_title_id'] = 'tt1234567';
 lunara_image_studio_assert_same( 'https://example.test/legacy-hero.jpg', Lunara_Review_Image_Studio::resolve_slot( 11, 'hero_banner' )['url'], 'A picture that somebody chose for this Review must stay.' );

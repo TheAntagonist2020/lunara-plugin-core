@@ -330,8 +330,8 @@ final class Lunara_Review_Image_Studio {
 	/**
 	 * 0.13.0: the scene that somebody chose by eye for the film (data/film-stills.php of the Oscars
 	 * Ledger). It comes before the backdrop that an import brought, which is often the art of the
-	 * poster. An import leaves the author of its uploads empty, so a backdrop that a person uploaded
-	 * for the film stays.
+	 * poster. A backdrop that a person uploaded for the film stays. An import leaves the author of its
+	 * uploads empty, or names the address at TMDB when a person who was signed in started it.
 	 *
 	 * @param int $review_id Review ID.
 	 * @param int $movie_id Linked Movie ID.
@@ -339,7 +339,7 @@ final class Lunara_Review_Image_Studio {
 	 */
 	private static function chosen_scene( $review_id, $movie_id ) {
 		$dossier = $movie_id ? absint( get_post_meta( $movie_id, 'backdrop_image', true ) ) : 0;
-		if ( ! is_callable( array( 'AAT_Film_Stills', 'chosen' ) ) || ( $dossier && get_post_field( 'post_author', $dossier ) ) ) {
+		if ( ! is_callable( array( 'AAT_Film_Stills', 'chosen' ) ) || ( $dossier && get_post_field( 'post_author', $dossier ) && ! self::is_tmdb_managed_attachment( $dossier ) ) ) {
 			return array();
 		}
 		$scene = AAT_Film_Stills::chosen( self::normalize_imdb_id( Lunara_Review_Metadata::read( $review_id, '_lunara_imdb_title_id' ) ) );
