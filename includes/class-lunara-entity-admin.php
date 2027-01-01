@@ -603,8 +603,9 @@ final class Lunara_Entity_Admin {
         );
 
         $prefix = 'movie' === $post_type ? 'tt' : 'nm';
-        if ( preg_match( '/^' . $prefix . '\d{6,9}$/i', $term ) ) {
-            $identity   = strtolower( $term );
+        // A copied ID can end with the period of its sentence.
+        if ( preg_match( '/^(' . $prefix . '\d{6,9})\.?$/i', $term, $match ) ) {
+            $identity   = strtolower( $match[1] );
             $meta_query = array(
                 'relation' => 'OR',
                 array(
@@ -810,7 +811,7 @@ final class Lunara_Entity_Admin {
             /* translators: %s: field label. */
             return sprintf( __( '%s was not understood. The old value was kept.', 'lunara-core' ), $label );
         } elseif ( 'imdb_title_id' === $name && '' !== $clean ) {
-            $clean = preg_match( '/^tt\d{6,9}$/i', $clean ) ? strtolower( $clean ) : '';
+            $clean = preg_match( '/^(tt\d{6,9})\.?$/i', $clean, $match ) ? strtolower( $match[1] ) : '';
             if ( '' === $clean ) {
                 /* translators: %s: field label. */
                 return sprintf( __( '%s must look like tt0068646. The old value was kept.', 'lunara-core' ), $label );

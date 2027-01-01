@@ -233,6 +233,12 @@
     background: #edf8f2;
 }
 
+.lunara-debrief-readiness-note.is-advisory {
+    border-left-color: #8c8f94;
+    background: #f6f7f7;
+    color: #50575e;
+}
+
 .lunara-debrief-readiness-note.is-legacy {
     border-left-color: #9a7a2f;
     background: #fbf8ef;

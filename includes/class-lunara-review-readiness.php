@@ -390,9 +390,13 @@ final class Lunara_Review_Readiness {
 				/* translators: %s: Canonical Debrief role label. */
 				$role_issues[] = sprintf( __( '%s needs a companion film.', 'lunara-core' ), $label );
 			} else {
-				if ( ! Lunara_Debrief_Contract::is_public_film_reference( $film ) ) {
+				if ( ! Lunara_Debrief_Contract::is_named_film( $film ) ) {
 					/* translators: %s: Canonical Debrief role label. */
-					$role_issues[] = sprintf( __( '%s needs a published Film Dossier with a title, IMDb ID, and permalink.', 'lunara-core' ), $label );
+					$role_issues[] = sprintf( __( '%s needs the IMDb ID of its film, in the note or in a Film Dossier.', 'lunara-core' ), $label );
+				}
+				if ( '' !== Lunara_Debrief_Contract::other_film_in_note( array_merge( $pairing, array( 'film' => $film ) ) ) ) {
+					/* translators: %s: Canonical Debrief role label. */
+					$role_issues[] = sprintf( __( '%s has a chosen film that is not the film of its note.', 'lunara-core' ), $label );
 				}
 				if ( ! empty( array_intersect( $identities, $source_identities ) ) ) {
 					/* translators: %s: Canonical Debrief role label. */
@@ -753,8 +757,9 @@ final class Lunara_Review_Readiness {
 	 * @return string Normalized lowercase tt-ID, or empty string if invalid.
 	 */
 	private static function parse_strict_imdb_id( $trimmed ) {
-		if ( preg_match( '/^tt\d{6,10}$/i', $trimmed ) ) {
-			return strtolower( $trimmed );
+		// A copied ID can end with the period of its sentence.
+		if ( preg_match( '/^(tt\d{6,10})\.?$/i', $trimmed, $match ) ) {
+			return strtolower( $match[1] );
 		}
 
 		if ( preg_match( '#^https?://(?:(?:www|m)\.)?imdb\.com/title/(tt\d{6,10})(?:/(?:[^\s]*)?|\?[^\s]*)?$#i', $trimmed, $match ) ) {

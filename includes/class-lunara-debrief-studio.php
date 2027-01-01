@@ -210,7 +210,11 @@ final class Lunara_Debrief_Studio {
             self::render_preview( $review_id );
             echo '</div>';
         } elseif ( 'select' === $type ) {
-            $current = '' !== (string) $value ? (string) $value : (string) $field['default'];
+            $current = (string) $value;
+            if ( 'debrief_status' === $name ) {
+                $current = Lunara_Debrief_Contract::normalize_status( $current );
+            }
+            $current = '' !== $current ? $current : (string) $field['default'];
             $options = '';
             foreach ( $field['choices'] as $choice => $choice_label ) {
                 $options .= '<option value="' . esc_attr( $choice ) . '"' . ( (string) $choice === $current ? ' selected' : '' ) . '>' . esc_html( $choice_label ) . '</option>';
@@ -223,7 +227,9 @@ final class Lunara_Debrief_Studio {
             echo '<textarea id="' . esc_attr( $id ) . '" class="widefat" name="' . esc_attr( $input ) . '" rows="' . esc_attr( isset( $field['rows'] ) ? absint( $field['rows'] ) : 3 ) . '" autocomplete="off">' . esc_textarea( (string) $value ) . '</textarea>';
             Lunara_Form_Copy::textarea( $copy, $value );
         } elseif ( 'movie' === $type ) {
-            self::render_movie_picker( $field, $id, $input, $copy, absint( $value ) );
+            $named    = absint( $value ) ? '' : self::film_named_in_note( $review_id, $role, $values );
+            $retained = $review_id ? Lunara_Debrief_Contract::parse_pairing_text( Lunara_Debrief_Contract::legacy_note( $review_id, $role ) ) : array();
+            self::render_movie_picker( $field, $id, $input, $copy, absint( $value ), $named, $retained );
         }
 
         if ( ! empty( $field['instructions'] ) ) {
@@ -264,13 +270,18 @@ final class Lunara_Debrief_Studio {
      * @param string              $input     Input name.
      * @param string              $copy      Name of the hidden copy.
      * @param int                 $movie_id  Saved Movie ID.
+     * @param string              $named     Film that the note names, when none is saved.
+     * @param array<string,mixed> $retained  Parsed retained note. The readiness panel reads
+     *                                       its film and reason while the Studio note is empty.
      */
-    private static function render_movie_picker( $field, $id, $input, $copy, $movie_id ) {
+    private static function render_movie_picker( $field, $id, $input, $copy, $movie_id, $named = '', $retained = array() ) {
         $search_id  = $id . '-search';
         $results_id = $id . '-results';
         $choice     = $movie_id ? self::movie_choice( $movie_id ) : array();
 
-        $options = '<option value="">' . esc_html__( 'No film selected', 'lunara-core' ) . '</option>';
+        /* translators: %s: film title and year, with its IMDb title ID. */
+        $none    = '' !== $named ? sprintf( __( 'From the note: %s', 'lunara-core' ), $named ) : __( 'No film selected', 'lunara-core' );
+        $options = '<option value="">' . esc_html( $none ) . '</option>';
         if ( ! empty( $choice ) ) {
             $options .= '<option value="' . esc_attr( $choice['id'] ) . '"'
                 . ' data-status="' . esc_attr( (string) $choice['status'] ) . '"'
@@ -284,14 +295,40 @@ final class Lunara_Debrief_Studio {
             $options .= '<option value="' . esc_attr( $movie_id ) . '" data-status="missing" data-imdb-id="" data-public="0" selected>' . esc_html( sprintf( __( 'Missing Film Dossier #%d', 'lunara-core' ), $movie_id ) ) . '</option>';
         }
 
+        $retained_attributes = ! empty( $retained['imdb_id'] ) ? ' data-retained-imdb-id="' . esc_attr( $retained['imdb_id'] ) . '"' : '';
+        $retained_attributes .= ! empty( $retained['reason'] ) ? ' data-retained-reason="1"' : '';
+
         echo '<label class="lunara-debrief-label" for="' . esc_attr( $id ) . '">' . esc_html( $field['label'] ) . '</label>';
-        echo '<select id="' . esc_attr( $id ) . '" name="' . esc_attr( $input ) . '" autocomplete="off" data-lunara-debrief-movie>' . $options . '</select>';
+        echo '<select id="' . esc_attr( $id ) . '" name="' . esc_attr( $input ) . '" autocomplete="off" data-lunara-debrief-movie' . $retained_attributes . '>' . $options . '</select>';
         Lunara_Form_Copy::select( $copy, $options );
 
         echo '<label class="lunara-debrief-label lunara-debrief-search-label" for="' . esc_attr( $search_id ) . '">' . esc_html__( 'Find a Film Dossier', 'lunara-core' ) . '</label>';
         echo '<input type="search" id="' . esc_attr( $search_id ) . '" class="regular-text" form="' . esc_attr( $id . '-detached' ) . '" autocomplete="off" spellcheck="false" placeholder="' . esc_attr__( 'Title or IMDb ID, for example tt0068646', 'lunara-core' ) . '" aria-controls="' . esc_attr( $results_id ) . '" data-lunara-debrief-movie-search>';
         echo '<p class="lunara-debrief-search-status" role="status" aria-live="polite" aria-atomic="true" data-lunara-debrief-movie-status></p>';
         echo '<ul id="' . esc_attr( $results_id ) . '" class="lunara-debrief-results" hidden data-lunara-debrief-movie-results></ul>';
+    }
+
+    /**
+     * Name the film of one role that only the note gives.
+     *
+     * @param int                 $review_id Review ID.
+     * @param string              $role      Canonical role.
+     * @param array<string,mixed> $values    Stored values by field name.
+     * @return string Empty when the note names no film.
+     */
+    private static function film_named_in_note( $review_id, $role, $values ) {
+        $roles = Lunara_Debrief_Contract::roles();
+        if ( ! $review_id || ! isset( $roles[ $role ] ) ) {
+            return '';
+        }
+
+        $film = Lunara_Debrief_Contract::companion_film( $review_id, $role, 0, $values[ $roles[ $role ]['reason_field'] ] ?? '' );
+        if ( ! Lunara_Debrief_Contract::is_named_film( $film ) ) {
+            return '';
+        }
+
+        $label = Lunara_Debrief_Contract::film_label( $film );
+        return $label === $film['imdb_title_id'] ? $label : $label . ', ' . $film['imdb_title_id'];
     }
 
     /**
@@ -585,7 +622,9 @@ final class Lunara_Debrief_Studio {
      * Check Studio values against the Debrief contract.
      *
      * Incomplete work has no errors. Ready and Published need exactly three
-     * public companion films, each with a reason, and a public reviewed film.
+     * companion films, each with a reason, and a reviewed film. A film is the
+     * chosen Film Dossier, or the film that the note names with its IMDb
+     * title ID.
      *
      * @param int                 $review_id   Review ID.
      * @param array<string,mixed> $values      Studio values by field name.
@@ -596,7 +635,10 @@ final class Lunara_Debrief_Studio {
         $review_id = absint( $review_id );
         $values    = is_array( $values ) ? $values : array();
         $status    = sanitize_key( (string) ( $values['debrief_status'] ?? Lunara_Debrief_Contract::STATUS_INCOMPLETE ) );
-        if ( '' === $status ) {
+        $known     = Lunara_Debrief_Contract::normalize_status( $status );
+        if ( '' !== $known ) {
+            $status = $known;
+        } elseif ( '' === $status ) {
             $status = Lunara_Debrief_Contract::STATUS_INCOMPLETE;
         }
 
@@ -611,16 +653,18 @@ final class Lunara_Debrief_Studio {
 
         $pairings = array();
         foreach ( Lunara_Debrief_Contract::roles() as $role => $definition ) {
-            $movie_id = absint( $values[ $definition['movie_field'] ] ?? 0 );
-            $film     = $movie_id ? Lunara_Debrief_Contract::movie_reference( $movie_id ) : array();
-            if ( $movie_id && empty( $film['movie_id'] ) ) {
-                $film = array( 'movie_id' => $movie_id );
+            $reason = sanitize_textarea_field( (string) ( $values[ $definition['reason_field'] ] ?? '' ) );
+            $legacy = Lunara_Debrief_Contract::legacy_note( $review_id, $role );
+            $film   = Lunara_Debrief_Contract::companion_film( $review_id, $role, absint( $values[ $definition['movie_field'] ] ?? 0 ), $reason );
+            if ( '' === $reason ) {
+                $reason = Lunara_Debrief_Contract::parse_pairing_text( $legacy )['reason'];
             }
 
             $pairings[] = array(
                 'role'             => $role,
                 'film'             => $film,
-                'editorial_reason' => sanitize_textarea_field( (string) ( $values[ $definition['reason_field'] ] ?? '' ) ),
+                'editorial_reason' => $reason,
+                'legacy_value'     => $legacy,
             );
         }
 
@@ -770,9 +814,9 @@ final class Lunara_Debrief_Studio {
         echo '<span class="lunara-debrief-status is-' . esc_attr( $status ) . '">' . esc_html( ucfirst( $status ) ) . '</span>';
         echo '</div>';
 
-        if ( $validation['complete'] && ! $uses_legacy_fallback ) {
+        if ( $validation['complete'] ) {
             echo '<p class="lunara-debrief-readiness-note is-complete">' . esc_html__( 'All three companion films and editorial reasons are complete.', 'lunara-core' ) . '</p>';
-        } elseif ( ! $validation['complete'] ) {
+        } else {
             $issues = array_merge( $validation['errors'], $validation['warnings'] );
             echo '<div class="lunara-debrief-readiness-note is-incomplete">';
             echo '<strong>' . esc_html__( 'Still needed before Ready:', 'lunara-core' ) . '</strong>';
@@ -782,6 +826,15 @@ final class Lunara_Debrief_Studio {
             }
             echo '</ul>';
             echo '</div>';
+        }
+
+        // One calm line. A film without a Film Dossier is not a missing film.
+        $without_dossier = array_column( $validation['advisories'], 'film' );
+        if ( ! empty( $without_dossier ) ) {
+            echo '<p class="lunara-debrief-readiness-note is-advisory">';
+            /* translators: %s: list of film titles. */
+            echo esc_html( sprintf( __( 'No Film Dossier yet for %s. This does not block Ready.', 'lunara-core' ), implode( ', ', $without_dossier ) ) );
+            echo '</p>';
         }
 
         if ( $uses_legacy_fallback ) {
@@ -1031,18 +1084,15 @@ final class Lunara_Debrief_Studio {
 
     /** Whether saved canonical fields are currently falling back to legacy. */
     private static function uses_legacy_pairing_fallback( $review_id ) {
-        foreach ( Lunara_Debrief_Contract::roles() as $definition ) {
-            $legacy_value = '';
-            foreach ( $definition['legacy_meta_keys'] as $meta_key ) {
-                $legacy_value = trim( Lunara_Review_Metadata::read( $review_id, $meta_key ) );
-                if ( '' !== $legacy_value ) {
-                    break;
-                }
+        foreach ( Lunara_Debrief_Contract::roles() as $role => $definition ) {
+            if ( '' === Lunara_Debrief_Contract::legacy_note( $review_id, $role ) ) {
+                continue;
             }
 
-            if ( '' !== $legacy_value && (
+            $reason = trim( (string) Lunara_Debrief_Contract::read_field( $review_id, $definition['reason_field'] ) );
+            if ( '' === $reason || (
                 ! Lunara_Debrief_Contract::read_field( $review_id, $definition['movie_field'] )
-                || '' === trim( (string) Lunara_Debrief_Contract::read_field( $review_id, $definition['reason_field'] ) )
+                && '' === Lunara_Debrief_Contract::normalize_imdb_title_id( $reason )
             ) ) {
                 return true;
             }

@@ -205,8 +205,9 @@
 				return '';
 			}
 			var trimmed = trimAscii( str );
-			if ( /^tt\d{6,10}$/i.test( trimmed ) ) {
-				return trimmed.toLowerCase();
+			// A copied ID can end with the period of its sentence.
+			if ( /^tt\d{6,10}\.?$/i.test( trimmed ) ) {
+				return trimmed.toLowerCase().replace( '.', '' );
 			}
 			var urlMatch = /^https?:\/\/(?:(?:www|m)\.)?imdb\.com\/title\/(tt\d{6,10})(?:\/(?:[^\s]*)?|\?[^\s]*)?$/i.exec( trimmed );
 			return urlMatch ? urlMatch[ 1 ].toLowerCase() : '';
@@ -392,31 +393,24 @@
 
 					var movieVal = select ? String( select.value || '' ).trim() : '';
 					var selectedOption = select && select.selectedIndex >= 0 ? select.options[ select.selectedIndex ] : null;
-					var optionText = selectedOption ? String( selectedOption.textContent || '' ).trim() : '';
-					var optionStatus = selectedOption ? String( selectedOption.getAttribute( 'data-status' ) || '' ).trim().toLowerCase() : '';
-					var optionPublic = selectedOption ? selectedOption.getAttribute( 'data-public' ) : null;
 					var optionImdb = selectedOption ? extractImdbId( selectedOption.getAttribute( 'data-imdb-id' ) || '' ) : '';
-					var reasonVal = note ? trimUnicode( note.value ) : '';
-					var ok = true;
+					var noteText = note ? trimUnicode( note.value ) : '';
+					// An empty Studio note falls back to the retained note of the Review.
+					var noteImdb = extractImdbId( noteText ) || ( select ? extractImdbId( select.getAttribute( 'data-retained-imdb-id' ) || '' ) : '' );
+					var hasReason = noteText !== '' || !! ( select && select.getAttribute( 'data-retained-reason' ) );
+					var hasChoice = movieVal !== '' && movieVal !== '0';
+					var filmImdb = hasChoice ? optionImdb : noteImdb;
+					var ok = filmImdb !== '';
 
-					if ( ! movieVal || movieVal === '0' ) {
+					// The chosen film and the note must name the same film.
+					if ( hasChoice && extractImdbId( noteText ) && extractImdbId( noteText ) !== optionImdb ) {
 						ok = false;
-					} else {
-						var unrenderable = false;
-						if ( optionPublic === '0' ) {
-							unrenderable = true;
-						} else if ( optionStatus && optionStatus !== 'publish' ) {
-							unrenderable = true;
-						} else if ( / - (?:Draft|Pending|Private|Future|Trash|Auto-draft)$/i.test( optionText ) || /Missing Film Dossier/i.test( optionText ) ) {
-							unrenderable = true;
-						}
-						if ( unrenderable ) {
-							ok = false;
-						}
+					}
 
-						var identities = [ 'movie:' + movieVal ];
-						if ( optionImdb ) {
-							identities.push( 'imdb:' + optionImdb );
+					if ( hasChoice || filmImdb ) {
+						var identities = hasChoice ? [ 'movie:' + movieVal ] : [];
+						if ( filmImdb ) {
+							identities.push( 'imdb:' + filmImdb );
 						}
 						if ( hasIntersection( identities, sourceIdentities ) ) {
 							ok = false;
@@ -429,7 +423,7 @@
 						} );
 					}
 
-					if ( ! reasonVal ) {
+					if ( ! hasReason ) {
 						ok = false;
 					}
 

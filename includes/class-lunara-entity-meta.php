@@ -366,9 +366,22 @@ final class Lunara_Entity_Meta {
     private static function sanitize_choice( $value, $definition ) {
         $choices = isset( $definition['choices'] ) && is_array( $definition['choices'] ) ? $definition['choices'] : array();
         $default = isset( $definition['default'] ) ? (string) $definition['default'] : '';
-        $value   = is_scalar( $value ) ? sanitize_key( (string) $value ) : '';
+        $value   = self::choice_key( $value, $definition );
 
         return array_key_exists( $value, $choices ) ? $value : $default;
+    }
+
+    /**
+     * The key of one choice. An older word for it ("aliases") is accepted.
+     *
+     * @param mixed               $value      Raw value.
+     * @param array<string,mixed> $definition Field definition.
+     * @return string
+     */
+    private static function choice_key( $value, $definition ) {
+        $value = is_scalar( $value ) ? sanitize_key( (string) $value ) : '';
+
+        return isset( $definition['aliases'][ $value ] ) ? $definition['aliases'][ $value ] : $value;
     }
 
     /**
@@ -763,7 +776,7 @@ final class Lunara_Entity_Meta {
                 return self::sanitize_choices( $raw, $definition );
             case 'select':
                 // No default on read: an empty string means "never saved".
-                $value = is_scalar( $raw ) ? sanitize_key( (string) $raw ) : '';
+                $value = self::choice_key( $raw, $definition );
                 return isset( $definition['choices'][ $value ] ) ? $value : '';
             case 'number':
                 return self::sanitize_number( $raw );

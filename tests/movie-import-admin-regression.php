@@ -521,6 +521,21 @@ $inside_request = new Lunara_Test_REST_Request(
 $inside_lookup = Lunara_Movie_Import_Admin::rest_lookup( $inside_request );
 lunara_import_admin_assert_same( 200, $inside_lookup->status, 'A concise saved title may match a longer canonical title when year agrees.' );
 
+// The newest note wins when it names a film. The retained note is older and
+// names another film.
+$GLOBALS['lunara_import_admin_test']['record'] = array(
+    'pairings' => array(
+        array(
+            'role'             => 'counter_program',
+            'film'             => array(),
+            'editorial_reason' => 'Bo Burnham: Inside (2021) tt14544192 The same room, and a joke.',
+            'legacy_value'     => 'Beau Is Afraid (2023) — An older note | tt7599146',
+        ),
+    ),
+);
+$newest_note_lookup = Lunara_Movie_Import_Admin::rest_lookup( $inside_request );
+lunara_import_admin_assert_same( 200, $newest_note_lookup->status, 'The importer must take its film from the newest note, not from an older retained one.' );
+
 $GLOBALS['lunara_import_admin_test']['record'] = array( 'pairings' => array() );
 $GLOBALS['lunara_import_admin_test']['service']->candidate_title = 'The Godfather';
 $GLOBALS['lunara_import_admin_test']['service']->candidate_year  = '1972';

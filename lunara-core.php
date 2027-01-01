@@ -3,7 +3,7 @@
  * Plugin Name: Lunara Film Core
  * Plugin URI: https://lunarafilm.com
  * Description: Core content models and editorial tools for Lunara Film.
- * Version: 0.13.1
+ * Version: 0.14.0
  * Author: Lunara Film (Dalton Johnson)
  * Author URI: https://lunarafilm.com
  * License: GPL v2 or later
@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'LUNARA_CORE_VERSION', '0.13.1' );
+define( 'LUNARA_CORE_VERSION', '0.14.0' );
 define( 'LUNARA_CORE_FILE', __FILE__ );
 define( 'LUNARA_CORE_DIR', plugin_dir_path( __FILE__ ) );
 define( 'LUNARA_CORE_URL', plugin_dir_url( __FILE__ ) );
@@ -31,6 +31,16 @@ require_once LUNARA_CORE_DIR . 'includes/class-lunara-debrief-contract.php';
 require_once LUNARA_CORE_DIR . 'includes/class-lunara-review-readiness.php';
 require_once LUNARA_CORE_DIR . 'includes/class-lunara-image-framing.php';
 Lunara_Entity_Meta::init();
+// The write rules of the Review fields, and the one repair of stored values.
+// A deployment copies files one by one, and a request can arrive between two.
+if ( is_readable( LUNARA_CORE_DIR . 'includes/class-lunara-review-field-guard.php' ) ) {
+    require_once LUNARA_CORE_DIR . 'includes/class-lunara-review-field-guard.php';
+    Lunara_Review_Field_Guard::init();
+    if ( is_readable( LUNARA_CORE_DIR . 'includes/class-lunara-review-field-repair.php' ) ) {
+        require_once LUNARA_CORE_DIR . 'includes/class-lunara-review-field-repair.php';
+        Lunara_Review_Field_Repair::init();
+    }
+}
 require_once LUNARA_CORE_DIR . 'includes/class-lunara-core-site-studio-bridge.php';
 Lunara_Core_Site_Studio_Bridge::init();
 Lunara_Image_Framing::init();
@@ -786,6 +796,8 @@ final class Lunara_Core {
 
         $director = trim( (string) get_post_meta( $post_id, '_lunara_director', true ) );
         $year     = trim( (string) Lunara_Review_Metadata::read( $post_id, '_lunara_year' ) );
+        // Only a year becomes a year term. The name of a field never does.
+        $year     = preg_match( '/^\d{4}$/', $year ) ? $year : '';
 
         wp_set_object_terms( $post_id, '' !== $director ? array( $director ) : array(), 'lunara_director', false );
         wp_set_object_terms( $post_id, '' !== $year ? array( $year ) : array(), 'lunara_review_year', false );

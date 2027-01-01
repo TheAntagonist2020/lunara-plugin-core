@@ -340,8 +340,25 @@ $draft_companion = Lunara_Review_Readiness::evaluate(
 		),
 	)
 );
-readiness_true( ! $draft_companion['checks']['debrief']['passed'], 'A draft companion Movie must fail Debrief press readiness.' );
-readiness_same( array( 'counter_program' ), $draft_companion['missing_roles'], 'Draft companion role must be reported missing.' );
+readiness_true( $draft_companion['checks']['debrief']['passed'], 'A companion that its IMDb ID names must pass Debrief press readiness when its Dossier is a draft.' );
+readiness_same( array(), $draft_companion['missing_roles'], 'A companion with an IMDb ID is not a missing role.' );
+
+$unnamed_companion = Lunara_Review_Readiness::evaluate(
+	90,
+	array(
+		'debrief_record' => array(
+			'review_id'     => 90,
+			'reviewed_film' => array( 'movie_id' => 10, 'imdb_title_id' => 'tt1234567890' ),
+			'pairings'      => array(
+				array( 'role' => 'theme_echo', 'film' => array( 'movie_id' => 11, 'imdb_title_id' => 'tt0000011' ), 'editorial_reason' => 'Echo.' ),
+				array( 'role' => 'counter_program', 'film' => array( 'title' => 'A Title Alone', 'year' => '2001' ), 'editorial_reason' => 'No film number.' ),
+				array( 'role' => 'career_context', 'film' => array( 'movie_id' => 13, 'imdb_title_id' => 'tt0000013' ), 'editorial_reason' => 'Context.' ),
+			),
+		),
+	)
+);
+readiness_true( ! $unnamed_companion['checks']['debrief']['passed'], 'A companion without an IMDb ID must fail Debrief press readiness.' );
+readiness_same( array( 'counter_program' ), $unnamed_companion['missing_roles'], 'The role of a companion without an IMDb ID must be reported missing.' );
 
 // Fixed-field debrief_record override hydration: self-pairing by IMDb ID, cross-CPT duplicate IMDb ID, and NBSP/ZWSP-only reasons.
 $override_self_pair = Lunara_Review_Readiness::evaluate(

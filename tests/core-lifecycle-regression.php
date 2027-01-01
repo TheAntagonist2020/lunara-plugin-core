@@ -359,6 +359,17 @@ lunara_test_assert_same(
 	'Clearing review metadata must remove stale archive taxonomy terms.'
 );
 
+foreach ( array( 'field_lunara_year', 'http://field_lunara_year', 'field_5f2a91c0d7e11', 'soon' ) as $no_year ) {
+	$GLOBALS['lunara_test_state']['post_meta'][42]   = array( '_lunara_director' => '', '_lunara_year' => $no_year );
+	$GLOBALS['lunara_test_state']['term_updates'] = array();
+	Lunara_Core::instance()->sync_review_archive_terms( 42 );
+	lunara_test_assert_same(
+		array( 42, array(), 'lunara_review_year', false ),
+		$GLOBALS['lunara_test_state']['term_updates'][1],
+		'Only a year may become a year term: ' . $no_year
+	);
+}
+
 $GLOBALS['lunara_test_state']['slide_set_term'] = new WP_Term( 9, 'homepage' );
 $GLOBALS['lunara_test_state']['attachments']    = array(
 	10 => new WP_Post( 10, 'attachment', array( 9 ) ),
