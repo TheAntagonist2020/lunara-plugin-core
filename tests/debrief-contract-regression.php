@@ -210,35 +210,124 @@ lunara_debrief_test_assert_same( 'tt0000018', $fallback_imdb['imdb_title_id'], '
 $draft_lookup = Lunara_Debrief_Contract::public_movie_reference_by_imdb( 'tt0000014' );
 lunara_debrief_test_assert_same( 0, $draft_lookup['movie_id'], 'Published IMDb lookup must never return a draft Movie.' );
 
+// An IMDb title ID names a film. Without a published Film Dossier the film is
+// an advisory in the editor, never a missing film.
 $draft_source_record = $complete_record;
 $draft_source_record['reviewed_film'] = Lunara_Debrief_Contract::movie_reference( 14, 99 );
 $draft_source_result = Lunara_Debrief_Contract::validate( $draft_source_record );
-lunara_debrief_test_assert_true( ! $draft_source_result['valid'], 'A draft source Movie cannot make a Debrief ready.' );
-lunara_debrief_test_assert_true(
-    in_array( 'unrenderable_reviewed_film', lunara_debrief_test_issue_codes( $draft_source_result['errors'] ), true ),
-    'Draft source validation must expose the shared public-renderability issue.'
+lunara_debrief_test_assert_true( $draft_source_result['valid'] && $draft_source_result['complete'], 'A reviewed film that its IMDb ID names is not missing because its Dossier is a draft.' );
+lunara_debrief_test_assert_same(
+    array( 'reviewed_film_without_dossier' ),
+    lunara_debrief_test_issue_codes( $draft_source_result['advisories'] ),
+    'A reviewed film without a published Dossier must be an advisory.'
 );
+lunara_debrief_test_assert_same( array(), $validation['advisories'], 'A Debrief with four published Dossiers needs no advisory.' );
+$draft_source_record['reviewed_film'] = array( 'imdb_title_id' => 'tt0000099' );
+lunara_debrief_test_assert_same( array( 'the reviewed film' ), array_column( Lunara_Debrief_Contract::validate( $draft_source_record )['advisories'], 'film' ), 'The advisory says which film it means, not only a number.' );
 
-foreach ( array( 15, 16, 17 ) as $unrenderable_movie_id ) {
-    $unrenderable_record = $complete_record;
-    $unrenderable_record['pairings'][0]['film'] = Lunara_Debrief_Contract::movie_reference( $unrenderable_movie_id );
-    $unrenderable_result = Lunara_Debrief_Contract::validate( $unrenderable_record );
-    lunara_debrief_test_assert_true( ! $unrenderable_result['valid'], 'An incomplete public Movie record cannot make a Debrief ready.' );
+foreach ( array( 15, 17 ) as $named_movie_id ) {
+    $named_record = $complete_record;
+    $named_record['pairings'][0]['film'] = Lunara_Debrief_Contract::movie_reference( $named_movie_id );
+    $named_result = Lunara_Debrief_Contract::validate( $named_record );
+    lunara_debrief_test_assert_true( $named_result['valid'] && $named_result['complete'], 'A companion that has an IMDb ID is not a missing film.' );
+    lunara_debrief_test_assert_same( array( 'companion_film_without_dossier' ), lunara_debrief_test_issue_codes( $named_result['advisories'] ), 'A companion without a public Dossier must be an advisory.' );
+
+    // A caller that renders the Movie records forces strict validation.
+    $rendered_result = Lunara_Debrief_Contract::validate( $named_record, true );
+    lunara_debrief_test_assert_true( ! $rendered_result['valid'], 'Forced strict validation still needs a public Movie record.' );
     lunara_debrief_test_assert_true(
-        in_array( 'unrenderable_companion_film', lunara_debrief_test_issue_codes( $unrenderable_result['errors'] ), true ),
-        'Missing title, IMDb ID, or permalink must use the shared companion-renderability issue.'
+        in_array( 'unrenderable_companion_film', lunara_debrief_test_issue_codes( $rendered_result['errors'] ), true ),
+        'Forced strict validation must use the shared companion-renderability issue.'
     );
 }
-
-$incomplete_unrenderable = $complete_record;
-$incomplete_unrenderable['status'] = 'incomplete';
-$incomplete_unrenderable['pairings'][0]['film'] = Lunara_Debrief_Contract::movie_reference( 15 );
-$incomplete_unrenderable_result = Lunara_Debrief_Contract::validate( $incomplete_unrenderable );
-lunara_debrief_test_assert_true( $incomplete_unrenderable_result['valid'], 'Incomplete Debriefs must remain saveable with unrenderable Movie warnings.' );
+$rendered_source_result = Lunara_Debrief_Contract::validate( $draft_source_record, true );
 lunara_debrief_test_assert_true(
-    in_array( 'unrenderable_companion_film', lunara_debrief_test_issue_codes( $incomplete_unrenderable_result['warnings'] ), true ),
+    in_array( 'unrenderable_reviewed_film', lunara_debrief_test_issue_codes( $rendered_source_result['errors'] ), true ),
+    'Forced strict validation must refuse a draft source Movie.'
+);
+
+// A Dossier without an IMDb ID does not say which film it is.
+$unnamed_record = $complete_record;
+$unnamed_record['pairings'][0]['film'] = Lunara_Debrief_Contract::movie_reference( 16 );
+$unnamed_result = Lunara_Debrief_Contract::validate( $unnamed_record );
+lunara_debrief_test_assert_true( ! $unnamed_result['valid'], 'A companion without an IMDb ID cannot make a Debrief ready.' );
+lunara_debrief_test_assert_true(
+    in_array( 'unrenderable_companion_film', lunara_debrief_test_issue_codes( $unnamed_result['errors'] ), true ),
+    'A companion without an IMDb ID must use the shared companion-renderability issue.'
+);
+$unnamed_record['status'] = 'incomplete';
+$incomplete_unnamed_result = Lunara_Debrief_Contract::validate( $unnamed_record );
+lunara_debrief_test_assert_true( $incomplete_unnamed_result['valid'], 'Incomplete Debriefs must remain saveable with a film that has no identity.' );
+lunara_debrief_test_assert_true(
+    in_array( 'unrenderable_companion_film', lunara_debrief_test_issue_codes( $incomplete_unnamed_result['warnings'] ), true ),
     'Incomplete Debriefs must report the shared renderability warning.'
 );
+
+// The stored word "complete" means Ready.
+foreach ( array( 'complete' => 'ready', 'Complete' => 'ready', 'ready' => 'ready', 'published' => 'published', 'incomplete' => 'incomplete', 'archived' => '', '' => '' ) as $raw_status => $known_status ) {
+    lunara_debrief_test_assert_same( $known_status, Lunara_Debrief_Contract::normalize_status( $raw_status ), "Status '{$raw_status}' must normalize to '{$known_status}'." );
+}
+$stored_complete = Lunara_Debrief_Contract::validate( array_merge( $complete_record, array( 'status' => 'complete' ) ) );
+lunara_debrief_test_assert_true( $stored_complete['valid'] && $stored_complete['complete'], 'The stored status "complete" must be recognized.' );
+lunara_debrief_test_assert_same( 'ready', $stored_complete['record']['status'], 'The stored status "complete" must read as Ready.' );
+lunara_debrief_test_assert_true(
+    in_array( 'invalid_status', lunara_debrief_test_issue_codes( Lunara_Debrief_Contract::validate( array_merge( $complete_record, array( 'status' => 'archived' ) ) )['errors'] ), true ),
+    'A status that nobody knows must still be reported.'
+);
+
+// A note names its film by IMDb ID, in every form that the stored notes use.
+foreach (
+    array(
+        'Source Echo (1998) tt0000021. It asks the same question.'               => array( 'tt0000021', 'Source Echo (1998)' ),
+        'Source Echo (1998) tt0000021 It asks the same question.'                => array( 'tt0000021', 'Source Echo (1998)' ),
+        'E.T. the Extra-Terrestrial (Spielberg, 1982) tt0083866. A child waits.' => array( 'tt0083866', 'E.T. the Extra-Terrestrial (1982)' ),
+        'The Backrooms(2022) tt20863294. The same rooms.'                        => array( 'tt20863294', 'The Backrooms (2022)' ),
+        'Sunset Blvd. (1950) | It knows the cost. | IMDB: tt0043014'             => array( 'tt0043014', '' ),
+        'Source Echo (1998) [tt0000021] It asks the same question.'              => array( 'tt0000021', 'Source Echo (1998)' ),
+    ) as $note => $expected
+) {
+    $note_film = Lunara_Debrief_Contract::film_from_note( $note );
+    lunara_debrief_test_assert_same( $expected[0], $note_film['imdb_title_id'], "The note must name its film by ID: {$note}" );
+    if ( '' !== $expected[1] ) {
+        lunara_debrief_test_assert_same( $expected[1], Lunara_Debrief_Contract::film_label( $note_film ), "The note must give the title of its film: {$note}" );
+    }
+}
+lunara_debrief_test_assert_same( 11, Lunara_Debrief_Contract::film_from_note( 'Theme Film (2020) tt0000011 The same film.' )['movie_id'], 'A note must use the published Dossier of its film.' );
+lunara_debrief_test_assert_true( ! Lunara_Debrief_Contract::is_named_film( Lunara_Debrief_Contract::film_from_note( 'A note without a film number.' ) ), 'A note without an IMDb ID names no film.' );
+
+// A Review whose three films stand only in its notes is complete. Take one
+// film away, and the warning comes back.
+$GLOBALS['lunara_debrief_test']['posts'][98] = array( 'post_type' => 'review', 'post_status' => 'publish', 'title' => 'Notes Only Review' );
+$GLOBALS['lunara_debrief_test']['meta'][98]  = array(
+    '_lunara_imdb_title_id' => 'tt0000030',
+    '_lunara_year'          => '2024',
+    'debrief_status'        => 'complete',
+    'theme_echo_note'       => 'Echo Film (1998) tt0000021 It asks the same question.',
+    '_lunara_counter_program' => 'Counter Film (2015) tt0000012. It turns the pressure into comedy.',
+    'career_context_note'   => 'Career Note Film (2001) tt0000023 It refines the idea.',
+    '_lunara_craft_mirror'  => 'Older Film (1990) tt0000024. An older note.',
+);
+$notes_only = Lunara_Debrief_Contract::validate( Lunara_Debrief_Contract::record_from_review( 98 ) );
+lunara_debrief_test_assert_true( $notes_only['valid'] && $notes_only['complete'], 'Three notes that name three films make a complete Debrief.' );
+lunara_debrief_test_assert_same(
+    array( 'tt0000021', 'tt0000012', 'tt0000023' ),
+    array_map( static function ( $pairing ) { return $pairing['film']['imdb_title_id']; }, $notes_only['record']['pairings'] ),
+    'Each role must use the film of its own newest note.'
+);
+unset( $GLOBALS['lunara_debrief_test']['meta'][98]['_lunara_counter_program'] );
+$one_missing = Lunara_Debrief_Contract::validate( Lunara_Debrief_Contract::record_from_review( 98 ) );
+lunara_debrief_test_assert_true( ! $one_missing['valid'] && ! $one_missing['complete'], 'A Debrief with one film missing must still need attention.' );
+lunara_debrief_test_assert_same( array( 'missing_companion_film', 'missing_editorial_reason' ), lunara_debrief_test_issue_codes( $one_missing['errors'] ), 'Only the missing film and its missing reason must be reported.' );
+unset( $GLOBALS['lunara_debrief_test']['posts'][98], $GLOBALS['lunara_debrief_test']['meta'][98] );
+
+// The chosen Dossier and the note must name the same film.
+$mismatch_record = $complete_record;
+$mismatch_record['pairings'][0]['editorial_reason'] = 'Theme Film (1925) tt0000099 The older film of the same title.';
+$mismatch_result = Lunara_Debrief_Contract::validate( $mismatch_record );
+lunara_debrief_test_assert_true( ! $mismatch_result['valid'], 'A chosen film that is not the film of the note must be reported.' );
+lunara_debrief_test_assert_same( array( 'companion_film_mismatch' ), lunara_debrief_test_issue_codes( $mismatch_result['errors'] ), 'The wrong film must have its own issue code.' );
+$mismatch_record['pairings'][0]['editorial_reason'] = 'Theme Film (2020) tt0000011 The same film.';
+lunara_debrief_test_assert_true( Lunara_Debrief_Contract::validate( $mismatch_record )['valid'], 'A note that names the chosen film must agree with it.' );
 
 $same_title_record = $complete_record;
 $same_title_record['reviewed_film']['title'] = 'Shared Title';

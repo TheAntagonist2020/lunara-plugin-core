@@ -15,6 +15,7 @@ const executablePath = process.env.LUNARA_BROWSER_EXECUTABLE || [
     '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome'
 ].find(fs.existsSync);
 
+const noteCases = JSON.parse(fs.readFileSync(path.join(__dirname, 'debrief-note-cases.json'), 'utf8'));
 const asset = name => path.join(__dirname, '../assets/js', name);
 const studioMarkup = execFileSync('php', [path.join(__dirname, 'fixtures/debrief-studio-editor.php')], { encoding: 'utf8' });
 
@@ -61,11 +62,11 @@ const buildPage = ({ body = 'Short initial draft.', score = '', imdb = '', scree
             });
             // Offer additional published + draft film options in the real Studio selects so we can switch them like an editor.
             const extraOptions = [
-                { value: '11', label: 'Theme Film (2020)' },
-                { value: '12', label: 'Counter Film (2015)' },
-                { value: '13', label: 'Career Film (2010)' },
-                { value: '14', label: 'Draft Film (2025) - Draft' },
-                { value: '10', label: 'Source Film (2024)' }
+                { value: '11', label: 'Theme Film (2020)', imdb: 'tt0000011' },
+                { value: '12', label: 'Counter Film (2015)', imdb: 'tt0000012' },
+                { value: '13', label: 'Career Film (2010)', imdb: 'tt0000013' },
+                { value: '14', label: 'Draft Film (2025) - Draft', imdb: 'tt0000014' },
+                { value: '10', label: 'Source Film (2024)', imdb: 'tt0000010' }
             ];
             ['theme_echo', 'counter_program', 'career_context'].forEach(role => {
                 const select = document.querySelector('#lunara-debrief-' + role + '_movie');
@@ -75,6 +76,7 @@ const buildPage = ({ body = 'Short initial draft.', score = '', imdb = '', scree
                         const node = document.createElement('option');
                         node.value = opt.value;
                         node.textContent = opt.label;
+                        node.setAttribute('data-imdb-id', opt.imdb);
                         select.appendChild(node);
                     }
                 });
@@ -146,12 +148,15 @@ const buildPage = ({ body = 'Short initial draft.', score = '', imdb = '', scree
             await page.locator('[data-lunara-readiness-item="debrief"] [data-lunara-readiness-jump="debrief"]').click();
             equal(await page.locator('#lunara-review-workspace-panel-debrief').isHidden(), false, 'Jump button opens Debrief tab');
 
-            // Draft film in Counter Program keeps debrief failing.
+            // A missing third film keeps debrief failing. A draft film has an identity, so it counts.
             await page.locator('#lunara-debrief-counter_program_movie').selectOption('14');
             await page.locator('#lunara-debrief-counter_program_note').fill('Counter reason.');
+            await page.locator('#lunara-debrief-career_context_movie').selectOption('');
+            await page.locator('#lunara-debrief-career_context_note').fill('Career reason without a film.');
+            equal(await itemStatus(page, 'debrief'), 'fail', 'A missing companion film keeps Debrief readiness failing');
+            matches(await itemSummary(page, 'debrief'), /2 of 3 pairings complete — needs Career Context/, 'Only the missing film is named');
             await page.locator('#lunara-debrief-career_context_movie').selectOption('13');
-            await page.locator('#lunara-debrief-career_context_note').fill('Career reason.');
-            equal(await itemStatus(page, 'debrief'), 'fail', 'A Draft companion movie keeps Debrief readiness failing');
+            equal(await itemStatus(page, 'debrief'), 'pass', 'A Draft companion movie with an IMDb ID counts');
 
             // Duplicate film (11 reused in Counter Program) keeps debrief failing.
             await page.locator('#lunara-debrief-counter_program_movie').selectOption('11');
@@ -213,7 +218,7 @@ const buildPage = ({ body = 'Short initial draft.', score = '', imdb = '', scree
                 await page.locator('#lunara_imdb_title_id').fill(badImdb);
                 equal(await itemStatus(page, 'imdb_id'), 'fail', 'Malformed IMDb input rejected: ' + badImdb);
             }
-            for (const goodImdb of ['https://www.imdb.com/title/tt1234567/', 'http://m.imdb.com/title/TT1234567890?ref_=fn_al_tt_1']) {
+            for (const goodImdb of ['tt1234567.', 'https://www.imdb.com/title/tt1234567/', 'http://m.imdb.com/title/TT1234567890?ref_=fn_al_tt_1']) {
                 await page.locator('#lunara_imdb_title_id').fill(goodImdb);
                 equal(await itemStatus(page, 'imdb_id'), 'pass', 'Canonical IMDb URL accepted: ' + goodImdb);
             }
@@ -307,15 +312,71 @@ const buildPage = ({ body = 'Short initial draft.', score = '', imdb = '', scree
             await livePage.locator('#lunara-debrief-theme_echo_movie').selectOption('20');
             equal(await itemStatus(livePage, 'debrief'), 'pass', '3 distinct public options with reasons pass');
 
-            // Published Movie with data-public="0" (missing IMDb) fails.
+            // A Movie without an IMDb ID does not say which film it is.
             await livePage.locator('#lunara-debrief-counter_program_movie').selectOption('16');
-            equal(await itemStatus(livePage, 'debrief'), 'fail', 'Published Movie with data-public="0" fails Debrief readiness');
+            equal(await itemStatus(livePage, 'debrief'), 'fail', 'A Movie without an IMDb ID fails Debrief readiness');
 
-            // Non-draft unpublished statuses (Pending, Private) fail.
+            // A Dossier that is not public still names its film.
             await livePage.locator('#lunara-debrief-counter_program_movie').selectOption('18');
-            equal(await itemStatus(livePage, 'debrief'), 'fail', 'Pending companion movie fails Debrief readiness');
-            await livePage.locator('#lunara-debrief-counter_program_movie').selectOption('19');
-            equal(await itemStatus(livePage, 'debrief'), 'fail', 'Private companion movie fails Debrief readiness');
+            equal(await itemStatus(livePage, 'debrief'), 'pass', 'A Pending companion movie with an IMDb ID counts');
+
+            // No Dossier is chosen: the note names the film, with or without a period after the ID.
+            await livePage.locator('#lunara-debrief-counter_program_movie').selectOption('');
+            equal(await itemStatus(livePage, 'debrief'), 'fail', 'A reason without a film fails Debrief readiness');
+            for (const note of ['Counter Film (2015) tt0000031 It turns the pressure.', 'Counter Film (2015) tt0000031. It turns the pressure.']) {
+                await livePage.locator('#lunara-debrief-counter_program_note').fill(note);
+                equal(await itemStatus(livePage, 'debrief'), 'pass', 'A film that its note names counts: ' + note);
+            }
+            await livePage.locator('#lunara-debrief-counter_program_note').fill('Same Film (2019) tt0000020 The film of another role.');
+            equal(await itemStatus(livePage, 'debrief'), 'fail', 'A note that repeats the film of another role fails Debrief readiness');
+
+            // An empty Studio note falls back to the retained note of the Review.
+            await livePage.locator('#lunara-debrief-counter_program_note').fill('');
+            equal(await itemStatus(livePage, 'debrief'), 'fail', 'An empty role fails Debrief readiness');
+            await livePage.evaluate(() => {
+                const sel = document.querySelector('#lunara-debrief-counter_program_movie');
+                sel.setAttribute('data-retained-imdb-id', 'tt0000032');
+                sel.setAttribute('data-retained-reason', '1');
+            });
+            await livePage.locator('#lunara-debrief-career_context_note').fill('Career reason again.');
+            equal(await itemStatus(livePage, 'debrief'), 'pass', 'A retained note counts while the Studio note is empty');
+
+            // The same cases as review-readiness-regression.php. What Debrief Studio prints for an old note is set by hand.
+            await livePage.locator('#lunara-debrief-counter_program_movie').selectOption('12');
+            await livePage.locator('#lunara-debrief-counter_program_note').fill('Counter reason.');
+            await livePage.evaluate(() => {
+                const gone = document.createElement('option');
+                gone.value = '555';
+                gone.setAttribute('data-status', 'missing');
+                gone.setAttribute('data-imdb-id', '');
+                document.querySelector('#lunara-debrief-theme_echo_movie').appendChild(gone);
+            });
+            const answers = await livePage.evaluate(cases => cases.map(item => {
+                const sel = document.querySelector('#lunara-debrief-theme_echo_movie');
+                const note = document.querySelector('#lunara-debrief-theme_echo_note');
+                const old = /^(.*?)\s*\((\d{4})[^)]*\) (tt\d+) ?(.*)$/.exec(item.old || '') || [];
+                [['imdb-id', old[3]], ['title', old[1]], ['year', old[2]], ['reason', old[4] ? '1' : '']].forEach(([name, value]) => {
+                    if (value) { sel.setAttribute('data-retained-' + name, value); } else { sel.removeAttribute('data-retained-' + name); }
+                });
+                sel.value = item.movie ? String(item.movie) : '';
+                note.value = item.note;
+                note.dispatchEvent(new Event('input', { bubbles: true }));
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+                return document.querySelector('[data-lunara-readiness-item="debrief"]').getAttribute('data-status');
+            }), noteCases);
+            noteCases.forEach((item, index) => equal(answers[index], item.complete ? 'pass' : 'fail', 'The live panel: ' + item.why));
+            await livePage.evaluate(() => {
+                const sel = document.querySelector('#lunara-debrief-theme_echo_movie');
+                ['imdb-id', 'title', 'year', 'reason'].forEach(name => sel.removeAttribute('data-retained-' + name));
+            });
+            await livePage.locator('#lunara-debrief-theme_echo_movie').selectOption('20');
+            await livePage.locator('#lunara-debrief-theme_echo_note').fill('Theme reason.');
+
+            // The chosen film and the note must name the same film.
+            await livePage.locator('#lunara-debrief-counter_program_movie').selectOption('12');
+            await livePage.locator('#lunara-debrief-counter_program_note').fill('Counter Film (1996) tt0000033 Another film of the same title.');
+            equal(await itemStatus(livePage, 'debrief'), 'fail', 'A chosen film that is not the film of the note fails Debrief readiness');
+            await livePage.locator('#lunara-debrief-counter_program_note').fill('Counter reason.');
 
             // Cross-CPT duplicate IMDb (Movie 17 shares tt0000020 with Movie 20) fails.
             await livePage.locator('#lunara-debrief-counter_program_movie').selectOption('17');

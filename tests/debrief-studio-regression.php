@@ -602,14 +602,14 @@ lunara_studio_assert_same( 'published', get_post_meta( 99, 'debrief_status' ), '
 // Ready that fails validation is stored as Incomplete, and the editor is told why.
 $_GET = array( 'post' => 99 );
 $GLOBALS['lunara_studio_test']['screen'] = (object) array( 'post_type' => 'review', 'base' => 'post' );
-lunara_studio_submit( lunara_studio_fields( 'ready', array( 11, 14, 0 ), array( 'Theme reason.', 'Counter <em>reason</em>.', '' ) ) );
+lunara_studio_submit( lunara_studio_fields( 'ready', array( 11, 16, 0 ), array( 'Theme reason.', 'Counter <em>reason</em>.', '' ) ) );
 lunara_studio_assert_same( 'incomplete', get_post_meta( 99, 'debrief_status' ), 'A Ready Debrief that fails validation must be stored as Incomplete.' );
-lunara_studio_assert_same( '14', get_post_meta( 99, 'counter_program_movie' ), 'The other fields of a held save are still stored, so no work is lost.' );
+lunara_studio_assert_same( '16', get_post_meta( 99, 'counter_program_movie' ), 'The other fields of a held save are still stored, so no work is lost.' );
 lunara_studio_assert_same( '', get_post_meta( 99, 'career_context_movie' ), 'Choosing "no film" must clear a saved pairing.' );
 lunara_studio_assert_same( 0, Lunara_Debrief_Contract::read_field( 99, 'career_context_movie' ), 'A cleared pairing reads as no film.' );
 $notice = get_transient( 'lunara_debrief_held_99_7' );
 lunara_studio_assert_same( 'ready', $notice['requested'] ?? '', 'The notice must remember the status the editor asked for.' );
-lunara_studio_assert_same( 3, count( $notice['messages'] ?? array() ), 'The notice must list each distinct problem once: the draft film, the missing film and the missing reason.' );
+lunara_studio_assert_same( 3, count( $notice['messages'] ?? array() ), 'The notice must list each distinct problem once: the film without an IMDb ID, the missing film and the missing reason.' );
 
 $GLOBALS['lunara_studio_test']['user_id'] = 8;
 ob_start();
@@ -639,10 +639,60 @@ lunara_studio_assert_same( '', ob_get_clean(), 'The notice must show once.' );
 
 // The reviewed film is checked against the IMDb ID submitted in the same save.
 lunara_studio_submit( $complete, array( 'lunara_imdb_title_id' => 'tt0000014' ) );
-lunara_studio_assert_same( 'incomplete', get_post_meta( 99, 'debrief_status' ), 'Ready must be held when the submitted reviewed film is not public.' );
-lunara_studio_assert_true( false !== strpos( implode( ' ', get_transient( 'lunara_debrief_held_99_7' )['messages'] ), 'publicly renderable' ), 'The notice must explain the reviewed-film requirement.' );
+lunara_studio_assert_same( 'ready', get_post_meta( 99, 'debrief_status' ), 'A reviewed film without a published Dossier must not hold Ready. Its IMDb ID names it.' );
+lunara_studio_assert_same( false, get_transient( 'lunara_debrief_held_99_7' ), 'A reviewed film without a published Dossier needs no notice.' );
+lunara_studio_submit( array_merge( $complete, array( 'theme_echo_note' => 'A new theme reason.' ) ), array( 'lunara_imdb_title_id' => 'tt0000011' ) );
+lunara_studio_assert_same( 'incomplete', get_post_meta( 99, 'debrief_status' ), 'Ready must be held when the submitted reviewed film is also a companion film.' );
+lunara_studio_assert_true( false !== strpos( implode( ' ', get_transient( 'lunara_debrief_held_99_7' )['messages'] ), 'cannot pair with itself' ), 'The notice must explain the reviewed-film rule.' );
 lunara_studio_submit( array_merge( $complete, array( 'debrief_status' => 'archived' ) ) );
 lunara_studio_assert_same( 'incomplete', get_post_meta( 99, 'debrief_status' ), 'An unknown status must be stored as Incomplete.' );
+
+// The real case of this site: the status is the older word "complete", no
+// Film Dossier is chosen, and each note names its film by IMDb ID. The box
+// shows Ready and the three films, and an untouched save changes nothing and
+// shows no warning. When one film is really missing, the warning comes back.
+delete_transient( 'lunara_debrief_held_99_7' );
+$GLOBALS['lunara_studio_test']['meta'][99] = array(
+    '_lunara_imdb_title_id'   => 'tt0000030',
+    '_lunara_year'            => '1973',
+    'debrief_status'          => 'complete',
+    'theme_echo_note'         => 'Echo Film (1998) tt0000021 It asks the same question.',
+    'counter_program_note'    => 'Counter Film (2015) tt0000022. It turns the pressure into comedy.',
+    '_lunara_counter_program' => 'Counter Film (2015) tt0000022. It turns the pressure into comedy.',
+    'career_context_note'     => 'Career Note Film (2001) tt0000023 It refines the idea.',
+);
+ob_start();
+Lunara_Debrief_Studio::render_meta_box( (object) array( 'ID' => 99, 'post_type' => 'review' ) );
+$notes_html  = ob_get_clean();
+$notes_xpath = lunara_studio_xpath( $notes_html );
+lunara_studio_assert_same( 'ready', $notes_xpath->evaluate( 'string(//select[contains(@name,"[debrief_status]")]/option[@selected]/@value)' ), 'The stored status "complete" must show as Ready.' );
+foreach ( array( 'Echo Film (1998), tt0000021', 'Counter Film (2015), tt0000022', 'Career Note Film (2001), tt0000023' ) as $named_film ) {
+    lunara_studio_assert_same( 1, $notes_xpath->query( '//select[@data-lunara-debrief-movie]/option[@value="" and contains(text(),"' . $named_film . '")]' )->length, 'An empty picker must show the film that the note names: ' . $named_film );
+}
+lunara_studio_assert_same( 0, $notes_xpath->query( '//*[contains(@class,"lunara-debrief-readiness-note") and contains(@class,"is-incomplete")]' )->length, 'A Debrief that names its three films must not ask for attention.' );
+lunara_studio_assert_same( 1, $notes_xpath->query( '//p[contains(@class,"lunara-debrief-readiness-note") and contains(@class,"is-advisory")]' )->length, 'Films without a Dossier must be named in one advisory.' );
+$notes_stored = serialize( $GLOBALS['lunara_studio_test']['meta'][99] );
+lunara_studio_submit(
+    array(
+        'debrief_status'        => 'ready',
+        'debrief_editor_note'   => '',
+        'theme_echo_movie'      => '',
+        'theme_echo_note'       => 'Echo Film (1998) tt0000021 It asks the same question.',
+        'counter_program_movie' => '',
+        'counter_program_note'  => 'Counter Film (2015) tt0000022. It turns the pressure into comedy.',
+        'career_context_movie'  => '',
+        'career_context_note'   => 'Career Note Film (2001) tt0000023 It refines the idea.',
+    )
+);
+lunara_studio_assert_same( $notes_stored, serialize( $GLOBALS['lunara_studio_test']['meta'][99] ), 'An untouched Studio must leave the older status word and the notes as they are stored.' );
+lunara_studio_assert_same( false, get_transient( 'lunara_debrief_held_99_7' ), 'A Debrief with its three films needs no notice.' );
+lunara_studio_submit( array( 'debrief_status' => 'ready', 'theme_echo_note' => 'Echo Film (1998) tt0000021 A new reason.' ) );
+lunara_studio_assert_same( 'ready', Lunara_Debrief_Contract::read_field( 99, 'debrief_status' ), 'A changed note must keep the Debrief Ready.' );
+lunara_studio_assert_same( false, get_transient( 'lunara_debrief_held_99_7' ), 'A changed note that names its film needs no notice.' );
+lunara_studio_submit( array( 'debrief_status' => 'ready', 'career_context_note' => '' ) );
+lunara_studio_assert_same( 'incomplete', get_post_meta( 99, 'debrief_status' ), 'A Debrief that loses a film must be held as Incomplete.' );
+lunara_studio_assert_same( array( 'Choose a companion film.', 'Every companion film needs an editorial reason.' ), get_transient( 'lunara_debrief_held_99_7' )['messages'] ?? array(), 'The notice must name the missing film and the missing reason.' );
+$GLOBALS['lunara_studio_test']['meta'][99] = array( '_lunara_imdb_title_id' => 'tt0000010', '_lunara_year' => '2024' );
 
 // A write that does not read back is reported, never assumed.
 delete_transient( 'lunara_debrief_held_99_7' );
@@ -686,17 +736,17 @@ lunara_studio_assert_same( 'I <3 this & that', get_post_meta( 99, 'theme_echo_no
 lunara_studio_assert_same( "Runs < 90 minutes, a 50%deal.\nSecond line. ", get_post_meta( 99, 'debrief_editor_note' ), 'A note beside the edited reason keeps its stored text and line breaks.' );
 lunara_studio_assert_same( 'published', get_post_meta( 99, 'debrief_status' ), 'A valid Published Debrief stays Published after an edit.' );
 
-// A Published Debrief whose companion film is no longer public: an
+// A Published Debrief whose companion film lost its IMDb ID: an
 // untouched Studio keeps its status and the editor is warned. The theme
 // checks the Debrief again when it prints, so nothing invalid goes public.
-$GLOBALS['lunara_studio_test']['posts'][12]['post_status'] = 'draft';
+unset( $GLOBALS['lunara_studio_test']['meta'][12]['imdb_title_id'] );
 $stored_before = serialize( $GLOBALS['lunara_studio_test']['meta'] );
 lunara_studio_submit( $browser_form() );
-lunara_studio_assert_same( $stored_before, serialize( $GLOBALS['lunara_studio_test']['meta'] ), 'An untouched Studio must not be demoted or rewritten when a film stops being public.' );
+lunara_studio_assert_same( $stored_before, serialize( $GLOBALS['lunara_studio_test']['meta'] ), 'An untouched Studio must not be demoted or rewritten when a film loses its identity.' );
 lunara_studio_assert_same( 'published', get_post_meta( 99, 'debrief_status' ), 'The stored Published status stays.' );
 $warning = get_transient( 'lunara_debrief_held_99_7' );
 lunara_studio_assert_same( false, $warning['held'] ?? null, 'The notice records that the status was not held.' );
-lunara_studio_assert_same( 1, count( $warning['messages'] ?? array() ), 'The warning names the film that is no longer public.' );
+lunara_studio_assert_same( 1, count( $warning['messages'] ?? array() ), 'The warning names the film that has no identity.' );
 ob_start();
 do_action( 'admin_notices' );
 $warning_html = ob_get_clean();
@@ -711,7 +761,7 @@ lunara_studio_assert_same( 'incomplete', get_post_meta( 99, 'debrief_status' ), 
 lunara_studio_assert_same( 'An edited reason.', get_post_meta( 99, 'theme_echo_note' ), 'The edit of a held save is stored.' );
 lunara_studio_assert_same( true, get_transient( 'lunara_debrief_held_99_7' )['held'] ?? null, 'The notice records that the status was held.' );
 delete_transient( 'lunara_debrief_held_99_7' );
-$GLOBALS['lunara_studio_test']['posts'][12]['post_status'] = 'publish';
+$GLOBALS['lunara_studio_test']['meta'][12]['imdb_title_id'] = 'tt0000012';
 
 // A companion Film Dossier was deleted after the Debrief was published. The
 // picker still shows the stored link, so an untouched save posts it back
@@ -747,11 +797,11 @@ lunara_studio_assert_same( $copy_form[ Lunara_Debrief_Studio::FIELD_NAME ], $cop
 lunara_studio_meta_box();
 lunara_studio_assert_same( array( Lunara_Debrief_Studio::META_BOX_ID ), array_keys( $GLOBALS['lunara_studio_test']['meta_boxes'] ), 'The Review screen keeps the Studio box and loses the Custom Fields box.' );
 
-// A Published Debrief with a companion film that is no longer public, and
+// A Published Debrief with a companion film that lost its IMDb ID, and
 // notes a browser does not post back byte for byte: two leading line
 // breaks, a stored entity, markup and a trailing space. An untouched save
 // still writes nothing and keeps the status.
-$GLOBALS['lunara_studio_test']['posts'][12]['post_status'] = 'draft';
+unset( $GLOBALS['lunara_studio_test']['meta'][12]['imdb_title_id'] );
 $GLOBALS['lunara_studio_test']['meta'][99] = array(
     '_lunara_imdb_title_id' => 'tt0000010',
     '_lunara_year'          => '2024',
@@ -774,7 +824,7 @@ lunara_studio_assert_same( false, get_transient( 'lunara_debrief_held_99_7' )['h
 // Intake, an agent or a second tab fills the Studio. The editor then
 // updates the older form without touching the Studio. Nothing goes back,
 // and the status is not held.
-$GLOBALS['lunara_studio_test']['posts'][12]['post_status'] = 'publish';
+$GLOBALS['lunara_studio_test']['meta'][12]['imdb_title_id'] = 'tt0000012';
 $GLOBALS['lunara_studio_test']['meta'][99] = array( '_lunara_imdb_title_id' => 'tt0000010', '_lunara_year' => '2024' );
 $stale_form   = lunara_studio_browser_form( 99 );
 $stale_copies = array(
@@ -831,18 +881,20 @@ $missing_source_errors = lunara_studio_validate( 'ready', array( 11, 12, 13 ), $
 lunara_studio_assert_same( 1, count( $missing_source_errors ), 'Ready must fail when the Review has no IMDb value.' );
 lunara_studio_assert_same( 'debrief_status', $missing_source_errors[0]['field'], 'A missing reviewed film belongs to Debrief readiness.' );
 
-$draft_source_errors = lunara_studio_validate( 'ready', array( 11, 12, 13 ), $reasons, 'tt0000014' );
-lunara_studio_assert_same( 1, count( $draft_source_errors ), 'A draft source Movie must block Ready once.' );
-lunara_studio_assert_true( false !== strpos( $draft_source_errors[0]['message'], 'publicly renderable' ), 'Draft source validation must explain the public-renderability requirement.' );
-
-foreach ( array( 15, 16, 17, 14 ) as $unrenderable_movie_id ) {
-    $unrenderable_errors = lunara_studio_validate( 'ready', array( $unrenderable_movie_id, 12, 13 ), $reasons );
-    lunara_studio_assert_same( 1, count( $unrenderable_errors ), 'A companion that cannot render publicly must produce one precise error.' );
-    lunara_studio_assert_same( 'theme_echo_movie', $unrenderable_errors[0]['field'], 'That error must name the submitted companion field.' );
-    lunara_studio_assert_same( 'field_lunara_review_theme_echo_movie', $unrenderable_errors[0]['key'], 'That error must carry the field key the editor markup uses.' );
-    lunara_studio_assert_true( false !== strpos( $unrenderable_errors[0]['message'], 'title, IMDb ID, and public permalink' ), 'That error must state the complete canonical-film requirement.' );
-    lunara_studio_assert_same( array(), lunara_studio_validate( 'incomplete', array( $unrenderable_movie_id, 12, 13 ), $reasons ), 'The same companion must stay saveable while the Debrief is Incomplete.' );
+lunara_studio_assert_same( array(), lunara_studio_validate( 'ready', array( 11, 12, 13 ), $reasons, 'tt0000014' ), 'A draft Dossier of the reviewed film must not block Ready.' );
+foreach ( array( 14, 15, 17 ) as $named_movie_id ) {
+    lunara_studio_assert_same( array(), lunara_studio_validate( 'ready', array( $named_movie_id, 12, 13 ), $reasons ), 'A companion that has an IMDb ID must not block Ready when its Dossier is not public.' );
 }
+
+$unnamed_errors = lunara_studio_validate( 'ready', array( 16, 12, 13 ), $reasons );
+lunara_studio_assert_same( 1, count( $unnamed_errors ), 'A companion without an IMDb ID must produce one precise error.' );
+lunara_studio_assert_same( 'theme_echo_movie', $unnamed_errors[0]['field'], 'That error must name the submitted companion field.' );
+lunara_studio_assert_same( 'field_lunara_review_theme_echo_movie', $unnamed_errors[0]['key'], 'That error must carry the field key the editor markup uses.' );
+lunara_studio_assert_true( false !== strpos( $unnamed_errors[0]['message'], 'IMDb ID' ), 'That error must say that the film has no IMDb ID.' );
+lunara_studio_assert_same( array(), lunara_studio_validate( 'incomplete', array( 16, 12, 13 ), $reasons ), 'The same companion must stay saveable while the Debrief is Incomplete.' );
+
+$wrong_film_errors = lunara_studio_validate( 'ready', array( 11, 12, 13 ), array( 'Theme Film (1925) tt0000099 The older film of the same title.', 'Counter reason.', 'Career reason.' ) );
+lunara_studio_assert_same( array( 'theme_echo_movie' ), array_column( $wrong_film_errors, 'field' ), 'A chosen film that is not the film of the note must be reported at its own field.' );
 
 $attachment_errors = lunara_studio_validate( 'ready', array( 50, 12, 13 ), $reasons );
 lunara_studio_assert_same( 1, count( $attachment_errors ), 'A non-movie post ID must be rejected once.' );

@@ -340,8 +340,25 @@ $draft_companion = Lunara_Review_Readiness::evaluate(
 		),
 	)
 );
-readiness_true( ! $draft_companion['checks']['debrief']['passed'], 'A draft companion Movie must fail Debrief press readiness.' );
-readiness_same( array( 'counter_program' ), $draft_companion['missing_roles'], 'Draft companion role must be reported missing.' );
+readiness_true( $draft_companion['checks']['debrief']['passed'], 'A companion that its IMDb ID names must pass Debrief press readiness when its Dossier is a draft.' );
+readiness_same( array(), $draft_companion['missing_roles'], 'A companion with an IMDb ID is not a missing role.' );
+
+$unnamed_companion = Lunara_Review_Readiness::evaluate(
+	90,
+	array(
+		'debrief_record' => array(
+			'review_id'     => 90,
+			'reviewed_film' => array( 'movie_id' => 10, 'imdb_title_id' => 'tt1234567890' ),
+			'pairings'      => array(
+				array( 'role' => 'theme_echo', 'film' => array( 'movie_id' => 11, 'imdb_title_id' => 'tt0000011' ), 'editorial_reason' => 'Echo.' ),
+				array( 'role' => 'counter_program', 'film' => array( 'title' => 'A Title Alone', 'year' => '2001' ), 'editorial_reason' => 'No film number.' ),
+				array( 'role' => 'career_context', 'film' => array( 'movie_id' => 13, 'imdb_title_id' => 'tt0000013' ), 'editorial_reason' => 'Context.' ),
+			),
+		),
+	)
+);
+readiness_true( ! $unnamed_companion['checks']['debrief']['passed'], 'A companion without an IMDb ID must fail Debrief press readiness.' );
+readiness_same( array( 'counter_program' ), $unnamed_companion['missing_roles'], 'The role of a companion without an IMDb ID must be reported missing.' );
 
 // Fixed-field debrief_record override hydration: self-pairing by IMDb ID, cross-CPT duplicate IMDb ID, and NBSP/ZWSP-only reasons.
 $override_self_pair = Lunara_Review_Readiness::evaluate(
@@ -363,6 +380,49 @@ $override_self_pair = Lunara_Review_Readiness::evaluate(
 readiness_true( ! $override_self_pair['ready'] && ! $override_self_pair['checks']['debrief']['passed'], 'Fixed-field debrief_record override must hydrate movie_id to catch IMDb self-pairing.' );
 readiness_same( 2, $override_self_pair['paired_count'], 'Hydrated self-pairing counts only 2 valid pairings.' );
 readiness_same( array( 'theme_echo' ), $override_self_pair['missing_roles'], 'Hydrated self-pairing flags Theme Echo.' );
+
+// The notes of an editor in all their forms. The live panel answers the same cases in review-readiness-browser.js.
+$GLOBALS['lunara_readiness_test']['posts'][20] = array( 'post_type' => 'movie', 'post_status' => 'publish', 'post_title' => 'Theme Film', 'post_content' => '' );
+$GLOBALS['lunara_readiness_test']['meta'][20]  = array( 'imdb_title_id' => 'tt0000020', 'release_year' => '2020' );
+foreach ( json_decode( file_get_contents( __DIR__ . '/debrief-note-cases.json' ), true ) as $case ) {
+	$GLOBALS['lunara_readiness_test']['posts'][95] = array( 'post_type' => 'review', 'post_status' => 'publish', 'post_title' => 'Case', 'post_content' => '' );
+	$GLOBALS['lunara_readiness_test']['meta'][95]  = array(
+		'_lunara_imdb_title_id' => 'tt1234567890',
+		'debrief_status'        => 'incomplete',
+		'theme_echo_movie'      => (string) ( $case['movie'] ?? '' ),
+		'theme_echo_note'       => $case['note'],
+		'_lunara_theme_echo'    => $case['old'] ?? '',
+		'counter_program_movie' => '12',
+		'counter_program_note'  => 'Counter reason.',
+		'career_context_movie'  => '13',
+		'career_context_note'   => 'Career reason.',
+	);
+	readiness_same( $case['complete'], Lunara_Debrief_Contract::validate( Lunara_Debrief_Contract::record_from_review( 95 ) )['complete'], 'The contract: ' . $case['why'] . '.' );
+	readiness_same( $case['complete'], Lunara_Review_Readiness::evaluate( 95 )['checks']['debrief']['passed'], 'The readiness list: ' . $case['why'] . '.' );
+}
+
+// A Film Dossier spells its title in another way than both notes.
+$GLOBALS['lunara_readiness_test']['meta'][95] = array_merge( $GLOBALS['lunara_readiness_test']['meta'][95], array( 'theme_echo_movie' => '', 'theme_echo_note' => 'Theme Picture (2020). The same dilemma.', '_lunara_theme_echo' => 'Theme Picture (2020) tt0000020 An older reason.' ) );
+readiness_same( true, Lunara_Review_Readiness::evaluate( 95 )['checks']['debrief']['passed'], 'The title in the retained note is enough to know the film.' );
+
+// Career Context: the older of two retained notes stands in the Review from before the rewrite.
+$GLOBALS['lunara_readiness_test']['meta'][95] = array_merge(
+	$GLOBALS['lunara_readiness_test']['meta'][95],
+	array(
+		'theme_echo_movie'       => '11',
+		'theme_echo_note'        => 'Theme reason.',
+		'career_context_movie'   => '',
+		'career_context_note'    => '',
+		'_lunara_career_context' => 'Sexy Beast (2000) tt0203119',
+		'_lunara_craft_mirror'   => 'Birth (2004) tt0337876 The same face, held longer.',
+	)
+);
+readiness_same( false, Lunara_Review_Readiness::evaluate( 95 )['checks']['debrief']['passed'], 'A note that an editor wrote later stays the note that counts.' );
+$GLOBALS['lunara_readiness_test']['meta'][95]['_lunara_engine_prepush_backup'] = '<p><em>Sexy Beast</em> (2000) [tt0203119]</p>';
+$career = Lunara_Debrief_Contract::record_from_review( 95 )['pairings'][2];
+readiness_same( array( 'tt0337876', 'The same face, held longer.' ), array( $career['film']['imdb_title_id'], $career['editorial_reason'] ), 'Core reads the same third note as the public page.' );
+readiness_same( true, Lunara_Review_Readiness::evaluate( 95 )['checks']['debrief']['passed'], 'The newest third note makes the Debrief complete.' );
+unset( $GLOBALS['lunara_readiness_test']['posts'][95], $GLOBALS['lunara_readiness_test']['meta'][95], $GLOBALS['lunara_readiness_test']['posts'][20], $GLOBALS['lunara_readiness_test']['meta'][20] );
 
 $override_cross_cpt_dup = Lunara_Review_Readiness::evaluate(
 	0,

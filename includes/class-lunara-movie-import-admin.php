@@ -114,7 +114,7 @@ final class Lunara_Movie_Import_Admin {
 
         echo '<div class="lunara-movie-import-launcher" data-lunara-movie-import-launcher data-state="local-first" data-role="' . esc_attr( $role ) . '" data-field-key="' . esc_attr( $field_key ) . '" data-expected-title="' . esc_attr( $expected['title'] ) . '" data-expected-year="' . esc_attr( $expected['year'] ) . '">';
         echo '<p class="description"><strong>' . esc_html__( 'Local library first.', 'lunara-core' ) . '</strong> ';
-        echo esc_html__( 'Search published and draft Film Dossiers above. Drafts are safe while the Debrief remains Incomplete.', 'lunara-core' );
+        echo esc_html__( 'Search published and draft Film Dossiers above. A film without a Film Dossier does not block Ready.', 'lunara-core' );
         echo '</p>';
 
         if ( ! self::is_saved_review( $review_id ) ) {
@@ -557,13 +557,22 @@ final class Lunara_Movie_Import_Admin {
                 continue;
             }
 
-            $film   = is_array( $pairing['film'] ?? null ) ? $pairing['film'] : array();
-            $legacy = method_exists( 'Lunara_Debrief_Contract', 'parse_pairing_text' )
-                ? Lunara_Debrief_Contract::parse_pairing_text( $pairing['legacy_value'] ?? '' )
-                : array();
-            $expected['title'] = sanitize_text_field( $legacy['title'] ?? $film['title'] ?? '' );
-            $expected['year']  = absint( $legacy['year'] ?? $film['year'] ?? 0 );
-            $expected['imdb_title_id'] = self::sanitize_imdb_id( $legacy['imdb_id'] ?? $film['imdb_title_id'] ?? '' );
+            // The newest note wins when it names a film. The retained note can
+            // be from before a rewrite, and can name another film.
+            // A note with more than one ID names its film with the first.
+            $film = is_array( $pairing['film'] ?? null ) ? $pairing['film'] : array();
+            $text = (string) ( $pairing['editorial_reason'] ?? '' );
+            if ( '' === Lunara_Debrief_Contract::normalize_imdb_title_id( $text ) ) {
+                // No Dossier and no ID: the newest note names its film by title and year.
+                $text = empty( $film['movie_id'] ) && empty( $film['imdb_title_id'] ) && ! empty( $film['title'] ) ? '' : (string) ( $pairing['legacy_value'] ?? '' );
+            }
+            $note            = Lunara_Debrief_Contract::parse_pairing_text( $text );
+            $note['imdb_id'] = Lunara_Debrief_Contract::normalize_imdb_title_id( $text );
+            $named = '' !== $note['title'] || '' !== $note['imdb_id'];
+
+            $expected['title']         = sanitize_text_field( $named ? $note['title'] : ( $film['title'] ?? '' ) );
+            $expected['year']          = absint( $named ? $note['year'] : ( $film['year'] ?? 0 ) );
+            $expected['imdb_title_id'] = self::sanitize_imdb_id( $named ? $note['imdb_id'] : ( $film['imdb_title_id'] ?? '' ) );
             break;
         }
 

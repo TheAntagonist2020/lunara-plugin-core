@@ -85,10 +85,8 @@ final class Lunara_Review_Admin {
 		}
 
 		if ( 'lunara_review_debrief' === $column ) {
-			$status = sanitize_key( (string) get_post_meta( $post_id, 'debrief_status', true ) );
-			if ( ! in_array( $status, array( 'incomplete', 'ready', 'published' ), true ) ) {
-				$status = 'incomplete';
-			}
+			$status = Lunara_Debrief_Contract::normalize_status( get_post_meta( $post_id, 'debrief_status', true ) );
+			$status = '' !== $status ? $status : 'incomplete';
 			$labels = array(
 				'incomplete' => __( 'Incomplete', 'lunara-core' ),
 				'ready'      => __( 'Ready', 'lunara-core' ),
@@ -198,7 +196,8 @@ final class Lunara_Review_Admin {
 		$status = isset( $_GET['lunara_debrief_status'] ) ? sanitize_key( wp_unslash( $_GET['lunara_debrief_status'] ) ) : '';
 		if ( in_array( $status, array( 'ready', 'published' ), true ) ) {
 			$meta_query   = (array) $query->get( 'meta_query' );
-			$meta_query[] = array( 'key' => 'debrief_status', 'value' => $status );
+			// "complete" is stored on older Reviews and means Ready.
+			$meta_query[] = array( 'key' => 'debrief_status', 'value' => 'ready' === $status ? array( 'ready', 'complete' ) : $status );
 			$query->set( 'meta_query', $meta_query );
 		} elseif ( 'incomplete' === $status ) {
 			$meta_query   = (array) $query->get( 'meta_query' );

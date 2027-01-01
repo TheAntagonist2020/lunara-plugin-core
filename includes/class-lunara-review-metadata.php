@@ -3,10 +3,10 @@
  * Storage for the fifteen Review scalar keys ("_lunara_score" and the rest).
  *
  * A field plugin once wrote its reference string ("field_lunara_score") into
- * the same row as the value. Some Reviews still hold that string. Nothing is
- * repaired in bulk. read() resolves such a row when it is read and never
- * writes. write() stores the value in "_lunara_x" and the marker in
+ * the same row as the value. read() resolves such a row when it is read and
+ * never writes. write() stores the value in "_lunara_x" and the marker in
  * "__lunara_x". This class hooks nothing and calls no field plugin.
+ * Lunara_Review_Field_Guard refuses such a string from every other writer.
  */
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
@@ -44,10 +44,19 @@ final class Lunara_Review_Metadata {
         return '';
     }
 
-    private static function is_old_reference( $value, $field_key, $definition ) {
-        if ( ! is_scalar( $value ) ) { return false; }
-        $value = trim( (string) $value );
-        return $field_key === $value || ( 'url' === $definition['type'] && 'http://' . $field_key === $value );
+    /** The fifteen meta keys. */
+    public static function keys() {
+        return array_column( self::fields(), 'meta' );
+    }
+
+    /**
+     * Whether a value is the name of a field and not a value.
+     *
+     * That is one word such as "field_lunara_year". An address sanitizer puts
+     * "http://" before it. Prose that mentions such a word is a real value.
+     */
+    public static function is_field_reference( $value ) {
+        return is_string( $value ) && 1 === preg_match( '#^\s*(?:https?://)?field_[a-z0-9_]+/?\s*$#i', $value );
     }
 
     /**
@@ -100,9 +109,9 @@ final class Lunara_Review_Metadata {
         $field_key = self::key_for_meta( $key );
         if ( '' === $field_key ) { return is_scalar( $value ) ? (string) $value : ''; }
         $definition = self::fields()[ $field_key ];
-        if ( self::is_old_reference( $value, $field_key, $definition ) ) {
+        if ( self::is_field_reference( $value ) ) {
             $value = get_post_meta( $post_id, $definition['name'], true );
-            if ( self::is_old_reference( $value, $field_key, $definition ) ) { return ''; }
+            if ( self::is_field_reference( $value ) ) { return ''; }
         }
         $normalized = self::normalize( $value, $definition );
         return null === $normalized ? '' : $normalized;
@@ -116,7 +125,7 @@ final class Lunara_Review_Metadata {
         if ( '' !== $field_key ) {
             if ( '' === (string) $raw && $field_key === get_post_meta( $post_id, '_' . $key, true ) ) { return false; }
             $definition = self::fields()[ $field_key ];
-            if ( self::is_old_reference( $raw, $field_key, $definition ) && ! is_scalar( get_post_meta( $post_id, $definition['name'], true ) ) ) { return false; }
+            if ( self::is_field_reference( $raw ) && ! is_scalar( get_post_meta( $post_id, $definition['name'], true ) ) ) { return false; }
         }
         return '' === trim( self::read( $post_id, $key ) );
     }
@@ -141,10 +150,11 @@ final class Lunara_Review_Metadata {
         $field_key = self::key_for_meta( $key );
         if ( '' === $field_key || ! self::is_review( $post_id ) ) { return false; }
         $definition = self::fields()[ $field_key ];
-        if ( self::is_old_reference( $value, $field_key, $definition ) ) { return false; }
+        if ( self::is_field_reference( $value ) ) { return false; }
         $value = self::normalize( $value, $definition );
         if ( null === $value ) { return false; }
         $value = 'textarea' === $definition['type'] ? sanitize_textarea_field( $value ) : ( 'url' === $definition['type'] ? $value : sanitize_text_field( $value ) );
+        if ( class_exists( 'Lunara_Review_Field_Guard', false ) ) { $value = Lunara_Review_Field_Guard::clean_imdb_text( $value, $key ); }
         update_post_meta( $post_id, $key, wp_slash( $value ) );
         if ( ! self::is_same_stored( get_post_meta( $post_id, $key, true ), $value, $definition ) ) { return false; }
         update_post_meta( $post_id, '_' . $key, $field_key );

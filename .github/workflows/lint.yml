@@ -54,6 +54,7 @@ jobs:
           set -e
           php tests/core-lifecycle-regression.php
           php tests/review-metadata-regression.php
+          php tests/review-field-guard-regression.php
           php tests/entity-meta-regression.php
           php tests/relationship-read-regression.php
 
