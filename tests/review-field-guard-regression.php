@@ -41,7 +41,11 @@ function get_the_title( $id ) { return $GLOBALS['posts'][ $id ]['title'] ?? ''; 
 function get_permalink( $id ) { return 'https://example.test/' . $id . '/'; }
 function get_posts() { return array(); }
 function metadata_exists( $type, $id, $key ) { return array_key_exists( $key, $GLOBALS['meta'][ $id ] ?? array() ); }
-function get_metadata( $type, $id, $key, $single ) { return $GLOBALS['meta'][ $id ][ $key ] ?? ''; }
+function get_metadata( $type, $id, $key, $single ) {
+	if ( $single ) { return $GLOBALS['meta'][ $id ][ $key ] ?? ''; }
+	return array_merge( metadata_exists( $type, $id, $key ) ? array( $GLOBALS['meta'][ $id ][ $key ] ) : array(), $GLOBALS['second_rows'][ $id ][ $key ] ?? array() );
+}
+function get_metadata_by_mid( $type, $meta_id ) { return 'post' === $type && isset( $GLOBALS['rows'][ $meta_id ] ) ? (object) array( 'meta_id' => $meta_id, 'meta_key' => $GLOBALS['rows'][ $meta_id ] ) : false; }
 function get_post_meta( $id, $key, $single = true ) { return get_metadata( 'post', $id, $key, true ); }
 function delete_metadata( $type, $id, $key ) { unset( $GLOBALS['meta'][ $id ][ $key ] ); return true; }
 function update_metadata( $type, $id, $key, $value ) {
@@ -60,10 +64,14 @@ function update_option( $name, $value ) { $GLOBALS['option'][ $name ] = $value; 
 function wp_schedule_single_event( $time, $hook ) { $GLOBALS['events'][] = $hook; return true; }
 
 final class Guard_Test_Wpdb {
-	public $postmeta = 'postmeta';
+	public $postmeta   = 'postmeta';
+	public $last_error = '';
+	public $fails      = 0;
 	private $args    = array();
 	public function prepare( $sql, $args ) { $this->args = $args; return $sql; }
 	public function get_col( $sql ) {
+		$this->last_error = $this->fails-- > 0 ? 'Lock wait timeout exceeded' : '';
+		if ( $this->last_error ) { return array(); }
 		$after = $this->args[0];
 		$limit = end( $this->args );
 		$keys  = array_slice( $this->args, 1, -1 );
@@ -147,6 +155,10 @@ guard_same( 'Career Film (2001) tt0000023 It refines.', $meta[7]['_lunara_career
 guard_same( true, Lunara_Review_Metadata::write( 7, '_lunara_imdb_title_id', 'tt0072962.' ), 'A copied ID with a period is accepted.' );
 guard_same( 'tt0072962', $meta[7]['_lunara_imdb_title_id'], 'The ID of the Review is stored without the period.' );
 
+// A write that names a row by its ID follows the same rule.
+$rows = array( 501 => '_lunara_year', 502 => 'an_other_key' );
+guard_same( array( false, null, null ), array( apply_filters( 'update_post_metadata_by_mid', null, 501, 'field_lunara_year', false ), apply_filters( 'update_post_metadata_by_mid', null, 501, '1973', false ), apply_filters( 'update_post_metadata_by_mid', null, 502, 'field_lunara_year', false ) ), 'A Review field refuses a field name by row ID too, and nothing else is refused.' );
+
 // 3. The repair. Stored values from before the rules are set directly.
 $three  = static function ( $extra = array() ) {
 	return array_merge(
@@ -182,6 +194,9 @@ $posts[25] = array( 'type' => 'revision', 'status' => 'inherit', 'title' => 'Fie
 $meta[25]  = array( '_lunara_review_hero_banner' => 'http://field_lunara_review_hero_banner', 'theme_echo_note' => 'Echo Film (1998) tt0000021. Not touched in a revision.' );
 $posts[26] = array( 'type' => 'movie', 'status' => 'publish', 'title' => 'A film' );
 $meta[26]  = array( 'imdb_title_id' => 'tt0000021.' );
+$posts[27]       = array( 'type' => 'review', 'status' => 'publish', 'title' => 'Two rows of one field' );
+$meta[27]        = array( '_lunara_year' => 'field_lunara_year' );
+$second_rows[27] = array( '_lunara_year' => array( '1973' ) );
 for ( $id = 100; $id < 100 + Lunara_Review_Field_Repair::BATCH; $id++ ) {
 	$posts[ $id ] = array( 'type' => 'review', 'status' => 'publish', 'title' => 'Review ' . $id );
 	$meta[ $id ]  = $three( array( 'debrief_status' => 'ready' ) );
@@ -195,11 +210,22 @@ guard_same( array( Lunara_Review_Field_Repair::HOOK ), $events, 'The repair is s
 guard_same( $before, $meta, 'The request that schedules the repair changes nothing.' );
 for ( $step = 0; $step < 5 && $events; $step++ ) {
 	array_shift( $events );
+	if ( 1 === $step ) {
+		// The database gives no answer one time: the step waits, and then it starts again.
+		$wpdb->fails = 1;
+		do_action( Lunara_Review_Field_Repair::HOOK );
+		guard_same( 'running', $option[ Lunara_Review_Field_Repair::OPTION ]['state'], 'A failed query is not the end of the repair.' );
+		$option[ Lunara_Review_Field_Repair::OPTION ]['next'] -= 1000;
+		do_action( 'init' );
+		guard_same( array( Lunara_Review_Field_Repair::HOOK ), $events, 'The step that got no answer is scheduled again.' );
+		array_shift( $events );
+	}
 	do_action( Lunara_Review_Field_Repair::HOOK );
 }
 guard_same( 2, $step, 'Two steps repair all posts, and then no event is left.' );
 $state = $option[ Lunara_Review_Field_Repair::OPTION ];
-guard_same( array( 'done', array() ), array( $state['state'], $state['failed'] ), 'The option reports the end, and no failed post.' );
+guard_same( array( 'done', array( 27 ) ), array( $state['state'], $state['failed'] ), 'The option reports the end, and the post that a person has to look at.' );
+guard_same( $before[27], array_intersect_key( $meta[27], $before[27] ), 'A post with two rows of one field stays as it was.' );
 
 guard_same( 'Echo Film (1998) tt0000021 It asks the same question.', $meta[20]['_lunara_theme_echo'], 'The period after the ID is gone.' );
 guard_same( $meta[20]['_lunara_theme_echo'], $meta[20]['theme_echo_note'], 'The note and its twin stay equal.' );

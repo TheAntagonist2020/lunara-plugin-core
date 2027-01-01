@@ -229,6 +229,10 @@ final class Lunara_Debrief_Studio {
         } elseif ( 'movie' === $type ) {
             $named    = absint( $value ) ? '' : self::film_named_in_note( $review_id, $role, $values );
             $retained = $review_id ? Lunara_Debrief_Contract::parse_pairing_text( Lunara_Debrief_Contract::legacy_note( $review_id, $role ) ) : array();
+            if ( $retained ) {
+                // A note with more than one ID names its film with the first.
+                $retained['imdb_id'] = Lunara_Debrief_Contract::normalize_imdb_title_id( $retained['raw'] );
+            }
             self::render_movie_picker( $field, $id, $input, $copy, absint( $value ), $named, $retained );
         }
 
@@ -295,7 +299,7 @@ final class Lunara_Debrief_Studio {
             $options .= '<option value="' . esc_attr( $movie_id ) . '" data-status="missing" data-imdb-id="" data-public="0" selected>' . esc_html( sprintf( __( 'Missing Film Dossier #%d', 'lunara-core' ), $movie_id ) ) . '</option>';
         }
 
-        $retained_attributes = ! empty( $retained['imdb_id'] ) ? ' data-retained-imdb-id="' . esc_attr( $retained['imdb_id'] ) . '"' : '';
+        $retained_attributes = ! empty( $retained['imdb_id'] ) ? ' data-retained-imdb-id="' . esc_attr( $retained['imdb_id'] ) . '" data-retained-title="' . esc_attr( $retained['title'] ) . '" data-retained-year="' . esc_attr( $retained['year'] ) . '"' : '';
         $retained_attributes .= ! empty( $retained['reason'] ) ? ' data-retained-reason="1"' : '';
 
         echo '<label class="lunara-debrief-label" for="' . esc_attr( $id ) . '">' . esc_html( $field['label'] ) . '</label>';

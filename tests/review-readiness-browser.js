@@ -15,6 +15,7 @@ const executablePath = process.env.LUNARA_BROWSER_EXECUTABLE || [
     '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome'
 ].find(fs.existsSync);
 
+const noteCases = JSON.parse(fs.readFileSync(path.join(__dirname, 'debrief-note-cases.json'), 'utf8'));
 const asset = name => path.join(__dirname, '../assets/js', name);
 const studioMarkup = execFileSync('php', [path.join(__dirname, 'fixtures/debrief-studio-editor.php')], { encoding: 'utf8' });
 
@@ -339,6 +340,37 @@ const buildPage = ({ body = 'Short initial draft.', score = '', imdb = '', scree
             });
             await livePage.locator('#lunara-debrief-career_context_note').fill('Career reason again.');
             equal(await itemStatus(livePage, 'debrief'), 'pass', 'A retained note counts while the Studio note is empty');
+
+            // The same cases as review-readiness-regression.php. What Debrief Studio prints for an old note is set by hand.
+            await livePage.locator('#lunara-debrief-counter_program_movie').selectOption('12');
+            await livePage.locator('#lunara-debrief-counter_program_note').fill('Counter reason.');
+            await livePage.evaluate(() => {
+                const gone = document.createElement('option');
+                gone.value = '555';
+                gone.setAttribute('data-status', 'missing');
+                gone.setAttribute('data-imdb-id', '');
+                document.querySelector('#lunara-debrief-theme_echo_movie').appendChild(gone);
+            });
+            const answers = await livePage.evaluate(cases => cases.map(item => {
+                const sel = document.querySelector('#lunara-debrief-theme_echo_movie');
+                const note = document.querySelector('#lunara-debrief-theme_echo_note');
+                const old = /^(.*?)\s*\((\d{4})[^)]*\) (tt\d+) ?(.*)$/.exec(item.old || '') || [];
+                [['imdb-id', old[3]], ['title', old[1]], ['year', old[2]], ['reason', old[4] ? '1' : '']].forEach(([name, value]) => {
+                    if (value) { sel.setAttribute('data-retained-' + name, value); } else { sel.removeAttribute('data-retained-' + name); }
+                });
+                sel.value = item.movie ? String(item.movie) : '';
+                note.value = item.note;
+                note.dispatchEvent(new Event('input', { bubbles: true }));
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+                return document.querySelector('[data-lunara-readiness-item="debrief"]').getAttribute('data-status');
+            }), noteCases);
+            noteCases.forEach((item, index) => equal(answers[index], item.complete ? 'pass' : 'fail', 'The live panel: ' + item.why));
+            await livePage.evaluate(() => {
+                const sel = document.querySelector('#lunara-debrief-theme_echo_movie');
+                ['imdb-id', 'title', 'year', 'reason'].forEach(name => sel.removeAttribute('data-retained-' + name));
+            });
+            await livePage.locator('#lunara-debrief-theme_echo_movie').selectOption('20');
+            await livePage.locator('#lunara-debrief-theme_echo_note').fill('Theme reason.');
 
             // The chosen film and the note must name the same film.
             await livePage.locator('#lunara-debrief-counter_program_movie').selectOption('12');

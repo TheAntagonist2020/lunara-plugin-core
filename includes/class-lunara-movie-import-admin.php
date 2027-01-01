@@ -559,9 +559,15 @@ final class Lunara_Movie_Import_Admin {
 
             // The newest note wins when it names a film. The retained note can
             // be from before a rewrite, and can name another film.
-            $note  = Lunara_Debrief_Contract::parse_pairing_text( $pairing['editorial_reason'] ?? '' );
-            $note  = '' !== $note['imdb_id'] ? $note : Lunara_Debrief_Contract::parse_pairing_text( $pairing['legacy_value'] ?? '' );
-            $film  = is_array( $pairing['film'] ?? null ) ? $pairing['film'] : array();
+            // A note with more than one ID names its film with the first.
+            $film = is_array( $pairing['film'] ?? null ) ? $pairing['film'] : array();
+            $text = (string) ( $pairing['editorial_reason'] ?? '' );
+            if ( '' === Lunara_Debrief_Contract::normalize_imdb_title_id( $text ) ) {
+                // No Dossier and no ID: the newest note names its film by title and year.
+                $text = empty( $film['movie_id'] ) && empty( $film['imdb_title_id'] ) && ! empty( $film['title'] ) ? '' : (string) ( $pairing['legacy_value'] ?? '' );
+            }
+            $note            = Lunara_Debrief_Contract::parse_pairing_text( $text );
+            $note['imdb_id'] = Lunara_Debrief_Contract::normalize_imdb_title_id( $text );
             $named = '' !== $note['title'] || '' !== $note['imdb_id'];
 
             $expected['title']         = sanitize_text_field( $named ? $note['title'] : ( $film['title'] ?? '' ) );

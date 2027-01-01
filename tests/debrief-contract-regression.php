@@ -280,7 +280,7 @@ foreach (
     array(
         'Source Echo (1998) tt0000021. It asks the same question.'               => array( 'tt0000021', 'Source Echo (1998)' ),
         'Source Echo (1998) tt0000021 It asks the same question.'                => array( 'tt0000021', 'Source Echo (1998)' ),
-        'E.T. the Extra-Terrestrial (Spielberg, 1982) tt0083866. A child waits.' => array( 'tt0083866', 'E.T. the Extra-Terrestrial (Spielberg, 1982)' ),
+        'E.T. the Extra-Terrestrial (Spielberg, 1982) tt0083866. A child waits.' => array( 'tt0083866', 'E.T. the Extra-Terrestrial (1982)' ),
         'The Backrooms(2022) tt20863294. The same rooms.'                        => array( 'tt20863294', 'The Backrooms (2022)' ),
         'Sunset Blvd. (1950) | It knows the cost. | IMDB: tt0043014'             => array( 'tt0043014', '' ),
         'Source Echo (1998) [tt0000021] It asks the same question.'              => array( 'tt0000021', 'Source Echo (1998)' ),

@@ -359,7 +359,14 @@ final class Lunara_Debrief_Contract {
             $out['imdb_id'] = $imdb_ids[0];
         }
 
-        if ( ! preg_match( '/^(.*?)\s*\((\d{4})\)(.*)$/u', $text, $parts ) ) {
+        // The IMDb ID parts the film from the reason when no plain "(Year)"
+        // does: "Pinocchio (Disney, 1940) tt0032910 The reason". A year that
+        // comes after the ID belongs to the reason.
+        $has_year = preg_match( '/^(.*?)\s*\((\d{4})\)(.*)$/u', $text, $parts );
+        if ( '' !== $out['imdb_id'] && ( ! $has_year || '' !== self::normalize_imdb_title_id( $parts[1] ) ) ) {
+            return self::split_pairing_at_id( $text, $out );
+        }
+        if ( ! $has_year ) {
             $out['errors'][] = 'missing_title_year';
             return $out;
         }
@@ -393,6 +400,65 @@ final class Lunara_Debrief_Contract {
         $out['errors'] = array_values( array_unique( $out['errors'] ) );
         $out['valid']  = empty( $out['errors'] );
         return $out;
+    }
+
+    /**
+     * Parse a pairing text whose film and reason are parted by the IMDb ID.
+     *
+     * @param string              $text One line of plain text with one ID.
+     * @param array<string,mixed> $out  Result with the ID.
+     * @return array<string,mixed>
+     */
+    private static function split_pairing_at_id( $text, $out ) {
+        $around = '#[\s|\[(]*(?:imdb(?:\s+(?:title\s*)?id)?\s*:?\s*)?[\[(]?\s*(?:https?://(?:www\.)?imdb\.com/title/)?\b' . $out['imdb_id'] . '\b/?\s*[\])]*#iu';
+        $halves = preg_split( $around, $text, 2 );
+        $title  = trim( (string) preg_replace( '/\(\s*\)/u', '', (string) $halves[0] ) );
+        $reason = trim( (string) preg_replace( '/^(?:(?:\||--+|[-\x{2013}\x{2014}.:;])\s*)+/u', '', trim( (string) ( $halves[1] ?? '' ) ) ) );
+
+        // "Title - Reason | tt1234567": the ID stands at the end.
+        if ( '' === $reason && preg_match( '/^(.+?)\s+(?:--+|[-\x{2013}\x{2014}|])\s+(.+)$/u', $title, $ends ) ) {
+            $title  = $ends[1];
+            $reason = $ends[2];
+        }
+
+        if ( preg_match( '/^(.*?)\s*\([^()]*?(\d{4})[^()]*\)$/u', trim( $title ), $dated ) ) {
+            $title       = $dated[1];
+            $out['year'] = (int) $dated[2];
+        } else {
+            $out['errors'][] = 'missing_title_year';
+        }
+
+        $out['title']  = (string) preg_replace( '/[\s|.,:;\x{2013}\x{2014}-]+$/u', '', $title );
+        $out['reason'] = trim( (string) preg_replace( '/(?:\s*\|\s*)+$/u', '', $reason ) );
+        if ( '' === $out['title'] ) {
+            $out['errors'][] = 'missing_title';
+        }
+        if ( '' === $out['reason'] ) {
+            $out['errors'][] = 'missing_reason';
+        }
+
+        $out['valid'] = empty( $out['errors'] );
+        return $out;
+    }
+
+    /**
+     * The reason in a note, without the film and the IMDb ID that it names.
+     *
+     * "F for Fake (1973) tt0072962" names a film and gives no reason. A
+     * sentence that ends with an ID is a reason.
+     *
+     * @param mixed $note Note text.
+     * @return string
+     */
+    public static function reason_text( $note ) {
+        $note   = trim( (string) $note );
+        $parsed = self::parse_pairing_text( $note );
+
+        if ( '' === $parsed['imdb_id'] || '' === $parsed['reason'] && '' !== $parsed['title'] && ! $parsed['year'] ) {
+            return $note;
+        }
+
+        return $parsed['reason'];
     }
 
     /**
@@ -800,12 +866,16 @@ final class Lunara_Debrief_Contract {
                     }
                 } elseif ( ! self::is_public_film_reference( $pairing['film'] ) ) {
                     $complete = false;
+                    $only_title = ! $renders && ! $pairing['film']['movie_id'] && '' !== $pairing['film']['title'];
                     self::push_issue(
                         $strict,
                         self::issue(
                             'unrenderable_companion_film',
                             $path . '.film',
-                            __( 'Choose a published Movie with a title, IMDb ID, and public permalink.', 'lunara-core' )
+                            $only_title
+                                /* translators: %s: film title and year. */
+                                ? sprintf( __( 'The note names %s without an IMDb ID. Write the ID after the year, or choose the film.', 'lunara-core' ), self::film_label( $pairing['film'] ) )
+                                : __( 'Choose a published Movie with a title, IMDb ID, and public permalink.', 'lunara-core' )
                         ),
                         $errors,
                         $warnings
@@ -859,7 +929,7 @@ final class Lunara_Debrief_Contract {
                 }
             }
 
-            if ( '' === trim( (string) $pairing['editorial_reason'] ) ) {
+            if ( '' === self::reason_text( $pairing['editorial_reason'] ) ) {
                 $complete = false;
                 self::push_issue(
                     $strict,
@@ -929,22 +999,43 @@ final class Lunara_Debrief_Contract {
      * The IMDb title ID in a pairing's note, when it is not the chosen film.
      *
      * A reason that was taken from the retained note lost its ID, so the
-     * retained note is read for it.
+     * retained note is read for it. A reason can mention another film by ID,
+     * so only the film at the start of the note counts, and a note that holds
+     * the chosen film's ID anywhere agrees.
      *
      * @param array<string,mixed> $pairing Normalized pairing.
      * @return string Empty when the note agrees, or names no film.
      */
     public static function other_film_in_note( $pairing ) {
         $chosen = $pairing['film']['imdb_title_id'];
-        $named  = self::normalize_imdb_title_id( $pairing['editorial_reason'] );
-        if ( '' === $named && '' !== $pairing['legacy_value'] ) {
-            $legacy = self::parse_pairing_text( $pairing['legacy_value'] );
-            if ( $legacy['reason'] === $pairing['editorial_reason'] ) {
-                $named = self::normalize_imdb_title_id( $pairing['legacy_value'] );
-            }
+        $note   = (string) $pairing['editorial_reason'];
+        if ( '' === self::normalize_imdb_title_id( $note ) && '' !== $pairing['legacy_value'] && self::parse_pairing_text( $pairing['legacy_value'] )['reason'] === $note ) {
+            $note = (string) $pairing['legacy_value'];
+        }
+        if ( '' === $chosen || preg_match( '/\b' . $chosen . '\b/i', $note ) ) {
+            return '';
         }
 
-        return '' !== $chosen && $named !== $chosen ? $named : '';
+        $note = html_entity_decode( strip_tags( $note ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+        return preg_match( '#^\s*(?:[^()]*(?:\([^()]*\)[^()]*?)*\([^()]*\d{4}[^()]*\))?[\s|\[(]*(?:\)\s*)?(?:imdb\s*:?\s*)?(?:https?://(?:www\.)?imdb\.com/title/)?(tt\d{6,10})\b#iu', $note, $start ) ? strtolower( $start[1] ) : '';
+    }
+
+    /**
+     * The film of a note that gives a title and a year but no IMDb ID.
+     *
+     * "Paris, Texas (1984) A drifter walks." names a film. "Made after Thief
+     * (1981), and colder." only mentions one.
+     *
+     * @param mixed $note Note text.
+     * @return array<string,mixed> Title and year. Empty when the note names no film this way.
+     */
+    private static function film_without_id( $note ) {
+        $note = trim( html_entity_decode( strip_tags( (string) $note ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+        if ( '' !== self::normalize_imdb_title_id( $note ) || ! preg_match( '/^(.{1,100}?)\s*\((\d{4})\)\s*(?:$|[.:;|\x{2013}\x{2014}-]|\p{Lu})/u', $note, $parts ) ) {
+            return array();
+        }
+
+        return array( 'title' => $parts[1], 'year' => $parts[2] );
     }
 
     /**
@@ -1001,18 +1092,30 @@ final class Lunara_Debrief_Contract {
             return $film;
         }
 
-        foreach ( array( $reason, self::legacy_note( $review_id, $role ) ) as $note ) {
-            $film = self::film_from_note( $note, $review_id );
-            if ( '' !== $film['imdb_title_id'] ) {
-                return $film;
-            }
+        $film = self::film_from_note( $reason, $review_id );
+        if ( '' !== $film['imdb_title_id'] ) {
+            return $film;
         }
 
-        return self::normalize_film_reference( array( 'movie_id' => $movie_id ) );
+        // The retained note answers for a note that names no film. It does not
+        // answer for a note about another film.
+        $film  = self::film_from_note( self::legacy_note( $review_id, $role ), $review_id );
+        $named = self::film_without_id( $reason );
+        if ( $named && ( '' === $film['imdb_title_id'] || self::normalize_title( $named['title'] ) !== self::normalize_title( $film['title'] ) || ( '' !== $film['year'] && 1 < abs( (int) $film['year'] - (int) $named['year'] ) ) ) ) {
+            return self::normalize_film_reference( $named );
+        }
+
+        return '' !== $film['imdb_title_id'] ? $film : self::normalize_film_reference( array( 'movie_id' => $movie_id ) );
     }
 
     /**
      * The retained note of one role, from before the Studio fields.
+     *
+     * Career Context has two fields. A rewrite of the Reviews saved its third
+     * note only as `_lunara_craft_mirror`, and `_lunara_career_context` kept
+     * the older one. The older one also stands in the Review text from before
+     * the rewrite. The public page reads it the same way (the Theme's
+     * lunara_career_context_field()).
      *
      * @param int    $review_id Review post ID.
      * @param string $role      Canonical role.
@@ -1020,14 +1123,25 @@ final class Lunara_Debrief_Contract {
      */
     public static function legacy_note( $review_id, $role ) {
         $roles = self::roles();
+        $notes = array();
         foreach ( isset( $roles[ $role ] ) ? $roles[ $role ]['legacy_meta_keys'] : array() as $meta_key ) {
             $candidate = trim( (string) Lunara_Review_Metadata::read( $review_id, $meta_key ) );
             if ( '' !== $candidate ) {
-                return $candidate;
+                $notes[] = $candidate;
             }
         }
+        if ( 2 > count( $notes ) || $notes[0] === $notes[1] ) {
+            return $notes[0] ?? '';
+        }
 
-        return '';
+        // Letters and digits only: the older text has tags, entities and other quotation marks.
+        $letters = static function ( $text ) {
+            return is_string( $text ) ? (string) preg_replace( '/[^\p{L}\p{N}]+/u', '', html_entity_decode( strip_tags( $text ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) : '';
+        };
+        $first  = $letters( $notes[0] );
+        $before = $letters( get_post_meta( $review_id, '_lunara_engine_prepush_backup', true ) );
+
+        return '' !== $first && false !== strpos( $before, $first ) ? $notes[1] : $notes[0];
     }
 
     /**

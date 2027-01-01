@@ -333,13 +333,15 @@
 				return { valid: false, imdbId: '', reason: '' };
 			}
 			var imdbId = uniqueIds[ 0 ];
+			var escaped = imdbId;
 			var parts = /^(.*?)\s*\((\d{4})\)(.*)$/.exec( text );
-			if ( ! parts ) {
-				return { valid: false, imdbId: imdbId, reason: '' };
+			// The ID parts the film from the reason when no plain "(Year)" does, as in
+			// Lunara_Debrief_Contract::split_pairing_at_id().
+			if ( ! parts || extractImdbId( parts[ 1 ] ) ) {
+				return splitPairingAtId( text, imdbId );
 			}
 			var title = trimUnicode( parts[ 1 ] );
 			var tail = String( parts[ 3 ] || '' );
-			var escaped = imdbId.replace( /[.*+?^${}()|[\]\\]/g, '\\$&' );
 			tail = tail.replace( new RegExp( '(?:\\|\\s*)?imdb(?:\\s+(?:title\\s*)?id)?\\s*:?\\s*[\\[(]?\\s*' + escaped + '\\s*[\\])]?', 'gi' ), ' ' );
 			tail = tail.replace( new RegExp( 'https?:\\/\\/(?:www\\.)?imdb\\.com\\/title\\/' + escaped + '\\/?', 'gi' ), ' ' );
 			tail = tail.replace( new RegExp( '\\[\\s*' + escaped + '\\s*\\]', 'gi' ), ' ' );
@@ -353,8 +355,56 @@
 			return {
 				valid: title !== '' && reason !== '',
 				imdbId: imdbId,
+				title: title,
+				year: parts[ 2 ],
 				reason: reason
 			};
+		}
+
+		function splitPairingAtId( text, imdbId ) {
+			var at = text.search( new RegExp( '[\\s|\\[(]*(?:imdb(?:\\s+(?:title\\s*)?id)?\\s*:?\\s*)?[\\[(]?\\s*(?:https?:\\/\\/(?:www\\.)?imdb\\.com\\/title\\/)?\\b' + imdbId + '\\b', 'i' ) );
+			var title = text.slice( 0, at ).replace( /\(\s*\)/g, '' ).trim();
+			var reason = text.slice( text.toLowerCase().indexOf( imdbId, at ) + imdbId.length );
+			reason = reason.replace( /^\/?\s*[\])]*\s*/, '' ).replace( /^(?:(?:\||--+|[-\u2013\u2014.:;])\s*)+/, '' ).trim();
+			var ends = reason === '' ? /^(.+?)\s+(?:--+|[-\u2013\u2014|])\s+(.+)$/.exec( title ) : null;
+			if ( ends ) {
+				title = ends[ 1 ];
+				reason = ends[ 2 ];
+			}
+			var dated = /^(.*?)\s*\([^()]*?(\d{4})[^()]*\)$/.exec( title.trim() );
+			title = trimUnicode( ( dated ? dated[ 1 ] : title ).replace( /[\s|.,:;\u2013\u2014-]+$/, '' ) );
+			reason = trimUnicode( reason.replace( /(?:\s*\|\s*)+$/, '' ) );
+			return {
+				valid: title !== '' && reason !== '' && !! dated,
+				imdbId: imdbId,
+				title: title,
+				year: dated ? dated[ 2 ] : '',
+				reason: reason
+			};
+		}
+
+		// The same answers as reason_text(), other_film_in_note() and film_without_id()
+		// of Lunara_Debrief_Contract.
+		function noteGivesReason( note ) {
+			var parsed = parseLegacyPairing( note );
+			return !! note && ( ! parsed.imdbId || parsed.reason !== '' || ( parsed.title !== '' && ! parsed.year ) );
+		}
+
+		function filmAtStart( note ) {
+			var start = /^\s*(?:[^()]*(?:\([^()]*\)[^()]*?)*\([^()]*\d{4}[^()]*\))?[\s|\[(]*(?:\)\s*)?(?:imdb\s*:?\s*)?(?:https?:\/\/(?:www\.)?imdb\.com\/title\/)?(tt\d{6,10})\b/i.exec( note );
+			return start ? start[ 1 ].toLowerCase() : '';
+		}
+
+		function filmWithoutId( note ) {
+			var parts = extractImdbId( note ) ? null : /^(.{1,100}?)\s*\((\d{4})\)\s*(?:$|[.:;|\u2013\u2014-]|\p{Lu})/u.exec( note );
+			return parts ? { title: trimUnicode( parts[ 1 ] ), year: parts[ 2 ] } : null;
+		}
+
+		function sameTitle( one, other ) {
+			var letters = function ( text ) {
+				return String( text || '' ).toLowerCase().replace( /[^a-z0-9]+/g, ' ' ).trim();
+			};
+			return letters( one ) === letters( other );
 		}
 
 		function evaluateWordCount() {
@@ -395,15 +445,23 @@
 					var selectedOption = select && select.selectedIndex >= 0 ? select.options[ select.selectedIndex ] : null;
 					var optionImdb = selectedOption ? extractImdbId( selectedOption.getAttribute( 'data-imdb-id' ) || '' ) : '';
 					var noteText = note ? trimUnicode( note.value ) : '';
-					// An empty Studio note falls back to the retained note of the Review.
-					var noteImdb = extractImdbId( noteText ) || ( select ? extractImdbId( select.getAttribute( 'data-retained-imdb-id' ) || '' ) : '' );
-					var hasReason = noteText !== '' || !! ( select && select.getAttribute( 'data-retained-reason' ) );
-					var hasChoice = movieVal !== '' && movieVal !== '0';
+					// The retained note of the Review answers for an empty Studio note, and for
+					// one that names no film. It does not answer for a note about another film.
+					var retainedImdb = select ? extractImdbId( select.getAttribute( 'data-retained-imdb-id' ) || '' ) : '';
+					var ownFilm = filmWithoutId( noteText );
+					var retainedYear = Number( select ? select.getAttribute( 'data-retained-year' ) : 0 );
+					var answers = ! ownFilm || !! select && sameTitle( ownFilm.title, select.getAttribute( 'data-retained-title' ) ) &&
+						( ! retainedYear || Math.abs( retainedYear - Number( ownFilm.year ) ) <= 1 );
+					var noteImdb = extractImdbId( noteText ) || ( answers ? retainedImdb : '' );
+					var hasReason = noteText !== '' ? noteGivesReason( noteText ) : !! ( select && select.getAttribute( 'data-retained-reason' ) );
+					var isMissing = !! selectedOption && selectedOption.getAttribute( 'data-status' ) === 'missing';
+					var hasChoice = movieVal !== '' && movieVal !== '0' && ! isMissing;
 					var filmImdb = hasChoice ? optionImdb : noteImdb;
 					var ok = filmImdb !== '';
 
 					// The chosen film and the note must name the same film.
-					if ( hasChoice && extractImdbId( noteText ) && extractImdbId( noteText ) !== optionImdb ) {
+					var namedImdb = noteText === '' ? retainedImdb : ( noteText.toLowerCase().indexOf( optionImdb || '-' ) === -1 ? filmAtStart( noteText ) : '' );
+					if ( hasChoice && optionImdb && namedImdb && namedImdb !== optionImdb ) {
 						ok = false;
 					}
 

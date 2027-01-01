@@ -43,6 +43,7 @@ final class Lunara_Review_Field_Guard {
         }
         add_filter( 'add_post_metadata', array( __CLASS__, 'refuse_field_reference' ), 10, 4 );
         add_filter( 'update_post_metadata', array( __CLASS__, 'refuse_field_reference' ), 10, 4 );
+        add_filter( 'update_post_metadata_by_mid', array( __CLASS__, 'refuse_field_reference_by_mid' ), 10, 3 );
 
         // WordPress runs the sanitizer for the post type when there is one,
         // and only then. The registered sanitizers run first, at 10.
@@ -89,6 +90,24 @@ final class Lunara_Review_Field_Guard {
         }
 
         return in_array( $meta_key, Lunara_Review_Metadata::keys(), true ) ? false : $check;
+    }
+
+    /**
+     * The same rule for a write that names a row by its ID. WordPress asks
+     * before it sanitizes the value, so the value is still the raw one.
+     *
+     * @param mixed $check   Null, or the answer of an earlier filter.
+     * @param int   $meta_id Row ID.
+     * @param mixed $value   New value.
+     * @return mixed False stops the write. The stored value stays.
+     */
+    public static function refuse_field_reference_by_mid( $check, $meta_id, $value ) {
+        if ( null !== $check || ! Lunara_Review_Metadata::is_field_reference( $value ) ) {
+            return $check;
+        }
+
+        $row = get_metadata_by_mid( 'post', $meta_id );
+        return $row && in_array( $row->meta_key, Lunara_Review_Metadata::keys(), true ) ? false : $check;
     }
 
     /**

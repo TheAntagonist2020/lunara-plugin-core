@@ -382,7 +382,7 @@ final class Lunara_Review_Readiness {
 					$film = $hydrated_film;
 				}
 			}
-			$reason      = self::trim_unicode_whitespace( $pairing['editorial_reason'] ?? '' );
+			$reason      = self::trim_unicode_whitespace( Lunara_Debrief_Contract::reason_text( $pairing['editorial_reason'] ?? '' ) );
 			$identities  = Lunara_Debrief_Contract::film_identity_keys( $film );
 			$role_issues = array();
 

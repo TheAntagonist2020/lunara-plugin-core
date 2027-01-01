@@ -54,7 +54,12 @@ final class Lunara_Review_Field_Repair {
             return;
         }
 
+        global $wpdb;
+
         $post_ids = self::post_ids( (int) $state['last_id'] );
+        if ( ! $post_ids && '' !== (string) $wpdb->last_error ) {
+            return; // The database gave no answer. schedule() starts this step again after 10 minutes.
+        }
         foreach ( $post_ids as $post_id ) {
             $changes = self::changes( $post_id );
             if ( $changes ) {
@@ -149,6 +154,10 @@ final class Lunara_Review_Field_Repair {
         $backup = get_metadata( 'post', $post_id, self::BACKUP_KEY, true );
         $backup = is_array( $backup ) ? $backup : array();
         foreach ( array_keys( $changes ) as $key ) {
+            // Two rows of one key: a write changes both, and the backup holds one. A person has to look.
+            if ( 1 < count( (array) get_metadata( 'post', $post_id, $key, false ) ) ) {
+                return false;
+            }
             if ( ! array_key_exists( $key, $backup ) ) {
                 $backup[ $key ] = metadata_exists( 'post', $post_id, $key ) ? get_metadata( 'post', $post_id, $key, true ) : null;
             }

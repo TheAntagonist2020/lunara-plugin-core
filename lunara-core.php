@@ -32,11 +32,12 @@ require_once LUNARA_CORE_DIR . 'includes/class-lunara-review-readiness.php';
 require_once LUNARA_CORE_DIR . 'includes/class-lunara-image-framing.php';
 Lunara_Entity_Meta::init();
 // The write rules of the Review fields, and the one repair of stored values.
-// A deployment copies files one by one, and a request can arrive between two.
-if ( is_readable( LUNARA_CORE_DIR . 'includes/class-lunara-review-field-guard.php' ) ) {
+// A deployment copies files one by one, and a request can arrive between two:
+// then a new file can be missing, or an older class can still be loaded.
+if ( method_exists( 'Lunara_Review_Metadata', 'keys' ) && is_readable( LUNARA_CORE_DIR . 'includes/class-lunara-review-field-guard.php' ) ) {
     require_once LUNARA_CORE_DIR . 'includes/class-lunara-review-field-guard.php';
     Lunara_Review_Field_Guard::init();
-    if ( is_readable( LUNARA_CORE_DIR . 'includes/class-lunara-review-field-repair.php' ) ) {
+    if ( method_exists( 'Lunara_Debrief_Contract', 'reason_text' ) && is_readable( LUNARA_CORE_DIR . 'includes/class-lunara-review-field-repair.php' ) ) {
         require_once LUNARA_CORE_DIR . 'includes/class-lunara-review-field-repair.php';
         Lunara_Review_Field_Repair::init();
     }
