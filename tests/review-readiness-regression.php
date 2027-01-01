@@ -401,6 +401,10 @@ foreach ( json_decode( file_get_contents( __DIR__ . '/debrief-note-cases.json' )
 	readiness_same( $case['complete'], Lunara_Review_Readiness::evaluate( 95 )['checks']['debrief']['passed'], 'The readiness list: ' . $case['why'] . '.' );
 }
 
+// A Film Dossier spells its title in another way than both notes.
+$GLOBALS['lunara_readiness_test']['meta'][95] = array_merge( $GLOBALS['lunara_readiness_test']['meta'][95], array( 'theme_echo_movie' => '', 'theme_echo_note' => 'Theme Picture (2020). The same dilemma.', '_lunara_theme_echo' => 'Theme Picture (2020) tt0000020 An older reason.' ) );
+readiness_same( true, Lunara_Review_Readiness::evaluate( 95 )['checks']['debrief']['passed'], 'The title in the retained note is enough to know the film.' );
+
 // Career Context: the older of two retained notes stands in the Review from before the rewrite.
 $GLOBALS['lunara_readiness_test']['meta'][95] = array_merge(
 	$GLOBALS['lunara_readiness_test']['meta'][95],

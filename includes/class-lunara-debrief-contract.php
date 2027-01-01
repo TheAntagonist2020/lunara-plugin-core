@@ -1099,9 +1099,12 @@ final class Lunara_Debrief_Contract {
 
         // The retained note answers for a note that names no film. It does not
         // answer for a note about another film.
-        $film  = self::film_from_note( self::legacy_note( $review_id, $role ), $review_id );
-        $named = self::film_without_id( $reason );
-        if ( $named && ( '' === $film['imdb_title_id'] || self::normalize_title( $named['title'] ) !== self::normalize_title( $film['title'] ) || ( '' !== $film['year'] && 1 < abs( (int) $film['year'] - (int) $named['year'] ) ) ) ) {
+        // A Film Dossier can spell its title in another way ("Sunset Blvd."), so the title in the retained note counts too.
+        $retained = self::legacy_note( $review_id, $role );
+        $film     = self::film_from_note( $retained, $review_id );
+        $named    = self::film_without_id( $reason );
+        $titles   = array_map( array( __CLASS__, 'normalize_title' ), array( $film['title'], self::parse_pairing_text( $retained )['title'] ) );
+        if ( $named && ( '' === $film['imdb_title_id'] || ! in_array( self::normalize_title( $named['title'] ), $titles, true ) || ( '' !== $film['year'] && 1 < abs( (int) $film['year'] - (int) $named['year'] ) ) ) ) {
             return self::normalize_film_reference( $named );
         }
 
